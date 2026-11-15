@@ -118,18 +118,6 @@ class MediaViewRendererService {
   public function renderEmbeddedMediaView($view_id, $display_id, array $arguments = [], array $libraries = [], array $grouping_override = []) {
     $build = [];
 
-    // Check if VBO is installed and enabled.
-    if (!$this->moduleHandler->moduleExists('views_bulk_operations')) {
-      $build['warning'] = [
-        '#markup' => '<div class="messages messages--warning">' .
-        t('The <a href="@url" target="_blank">Views Bulk Operations</a> module is required.', [
-          '@url' => 'https://www.drupal.org/project/views_bulk_operations',
-        ]) . '</div>',
-      ];
-      return $build;
-    }
-
-    // Load and execute the view using Views::getView().
     $view = Views::getView($view_id);
 
     if (!$view) {

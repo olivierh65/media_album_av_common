@@ -54,7 +54,7 @@ class ActionConfigForm extends FormBase {
   protected $albumNode;
 
   /**
-   * Selected media from VBO action.
+   * Selected media from action.
    *
    * @var array
    */

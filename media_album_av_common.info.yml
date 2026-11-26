@@ -8,3 +8,4 @@ dependencies:
   - drupal:field
   - drupal:taxonomy
   - drupal:views
+  - better_exposed_filters

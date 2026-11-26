@@ -9,7 +9,6 @@ dependencies:
     - image.style.medium
     - node.type.media_album_av
   module:
-    - better_exposed_filters
     - image
     - media
     - media_album_light_table_style

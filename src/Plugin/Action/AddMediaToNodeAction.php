@@ -7,6 +7,7 @@ use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Form\FormStateInterface;
 use Drupal\Core\Plugin\ContainerFactoryPluginInterface;
 use Drupal\Core\Session\AccountInterface;
+use Drupal\media_album_av_common\Service\AlbumMediaManager;
 use Drupal\node\NodeInterface;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 
@@ -31,11 +32,19 @@ class AddMediaToNodeAction extends ConfigurableActionBase implements ContainerFa
   protected $entityTypeManager;
 
   /**
+   * The album media manager.
+   *
+   * @var \Drupal\media_album_av_common\Service\AlbumMediaManager
+   */
+  protected $albumMediaManager;
+
+  /**
    * Constructs an AddMediaToNodeAction object.
    */
-  public function __construct(array $configuration, $plugin_id, $plugin_definition, EntityTypeManagerInterface $entity_type_manager) {
+  public function __construct(array $configuration, $plugin_id, $plugin_definition, EntityTypeManagerInterface $entity_type_manager, AlbumMediaManager $album_media_manager) {
     parent::__construct($configuration, $plugin_id, $plugin_definition);
     $this->entityTypeManager = $entity_type_manager;
+    $this->albumMediaManager = $album_media_manager;
   }
 
   /**
@@ -46,7 +55,8 @@ class AddMediaToNodeAction extends ConfigurableActionBase implements ContainerFa
       $configuration,
       $plugin_id,
       $plugin_definition,
-      $container->get('entity_type.manager')
+      $container->get('entity_type.manager'),
+      $container->get('media_album_av_common.album_media_manager'),
     );
   }
 
@@ -476,8 +486,8 @@ class AddMediaToNodeAction extends ConfigurableActionBase implements ContainerFa
       $this->moveMediaToDirectory($media, $directory_tid);
     }
 
-    // Step 2: Add media to node.
-    $this->addMediaToNode($media, $node);
+    // Step 2: Add media to node using AlbumMediaManager.
+    $this->albumMediaManager->addMediaToAlbum($media->id(), $node->id());
 
     // Step 3: Apply field values to media.
     if (!empty($field_values)) {
@@ -493,38 +503,6 @@ class AddMediaToNodeAction extends ConfigurableActionBase implements ContainerFa
       $media->set('media_directory', ['target_id' => $directory_tid]);
       $media->save();
     }
-  }
-
-  /**
-   * Add media to node media reference field.
-   */
-  private function addMediaToNode($media, NodeInterface $node) {
-    $bundle = $node->bundle();
-
-    // Get media reference fields.
-    $field_configs = $this->entityTypeManager
-      ->getStorage('field_config')
-      ->loadByProperties([
-        'entity_type' => 'node',
-        'bundle' => $bundle,
-      ]);
-
-    foreach ($field_configs as $field_config) {
-      if ($field_config->get('field_type') === 'entity_reference') {
-        $settings = $field_config->get('settings');
-        if ($settings['target_type'] === 'media') {
-          $field_name = $field_config->getName();
-          if ($node->hasField($field_name)) {
-            // Add media to this field.
-            $current_values = $node->get($field_name)->getValue();
-            $current_values[] = ['target_id' => $media->id()];
-            $node->set($field_name, $current_values);
-          }
-        }
-      }
-    }
-
-    $node->save();
   }
 
   /**

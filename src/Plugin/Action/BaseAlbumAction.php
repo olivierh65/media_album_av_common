@@ -53,7 +53,10 @@ abstract class BaseAlbumAction extends ConfigurableActionBase implements Contain
   protected $albumNode;
 
   /**
-   * Selected media from VBO action.
+   * The selected media entities to process.
+   *
+   * Set via setMediaEntities() when the action is executed programmatically
+   * (e.g., from ActionConfigForm) or via VBO bulk operations.
    *
    * @var array
    */
@@ -1504,6 +1507,72 @@ abstract class BaseAlbumAction extends ConfigurableActionBase implements Contain
     }
 
     return $grouped_fields;
+  }
+
+  /**
+   * Get album node field values indexed by designation.
+   *
+   * This allows matching album node fields to media fields by their
+   * designation (type, label, vocabulary) rather than just machine name.
+   * Useful when album node fields have different machine names than
+   * the corresponding media fields (e.g., album has 'field_event',
+   * media has 'field_media_album_av_event').
+   *
+   * @param \Drupal\node\NodeInterface $node
+   *   The album node.
+   *
+   * @return array
+   *   Associative array [designation_key => target_id_value] for
+   *   taxonomy/entity reference fields on the album node.
+   */
+  protected function getAlbumFieldValuesByDesignation($node) {
+    $values = [];
+
+    try {
+      // Get all field definitions for the node bundle.
+      $field_definitions = $this->entityTypeManager
+        ->getStorage('field_config')
+        ->getQuery()
+        ->condition('entity_type', 'node')
+        ->condition('bundle', $node->bundle())
+        ->execute();
+
+      if (empty($field_definitions)) {
+        return $values;
+      }
+
+      $field_configs = $this->entityTypeManager
+        ->getStorage('field_config')
+        ->loadMultiple($field_definitions);
+
+      foreach ($field_configs as $field_config) {
+        // Only consider taxonomy/entity reference fields that could match media fields.
+        if ($field_config->getType() === 'entity_reference') {
+          $target_type = $field_config->getSetting('target_type');
+          if ($target_type === 'taxonomy_term') {
+            // Compute the designation key for this album field.
+            $designation_key = $this->getFieldDesignation($field_config);
+
+            // Get the field value from the node.
+            if ($node->hasField($field_config->getName()) &&
+                !$node->get($field_config->getName())->isEmpty()) {
+              $first_item = $node->get($field_config->getName())->first();
+              if ($first_item && !empty($first_item->target_id)) {
+                $values[$designation_key] = $first_item->target_id;
+              }
+            }
+          }
+        }
+      }
+    }
+    catch (\Exception $e) {
+      \Drupal::logger('media_drop')->warning(
+        'Error getting album field values by designation: @message',
+        ['@message' => $e->getMessage()]
+      );
+    }
+
+    return $values;
   }
 
   /**

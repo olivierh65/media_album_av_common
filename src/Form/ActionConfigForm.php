@@ -557,11 +557,16 @@ class ActionConfigForm extends FormBase {
     // 2️⃣ Config module
     $config = \Drupal::config('media_album_av.settings');
 
+    // Per-album storage policy, with global settings as defaults.
+    $storage_policy = \Drupal::service('media_album_av_common.album_storage_resolver')
+      ->resolve($album_node);
+
     $event_field = $config->get('event_field');
 
     $album_fields = [
       'event' => NULL,
-      'storage_location' => $config->get('prefered_storage_location'),
+      'storage_location' => $storage_policy['scheme'],
+      'thumbnail_storage' => $storage_policy['thumbnail_storage'],
       'media_directory' => $config->get('prefered_media_directory'),
     ];
 
@@ -628,6 +633,7 @@ class ActionConfigForm extends FormBase {
       'move' => TRUE,
       'event_id' => $album_fields['event'],
       'prefered_storage_location' => $album_fields['storage_location'],
+      'prefered_thumbnail_storage' => $album_fields['thumbnail_storage'],
       'prefered_media_directory' => $album_fields['prefered_directory'],
     ]);
 

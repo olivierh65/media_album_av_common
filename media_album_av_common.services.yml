@@ -28,6 +28,20 @@ services:
     arguments:
       - '@logger.factory'
 
+  media_album_av_common.album_storage_resolver:
+    class: Drupal\media_album_av_common\Service\AlbumStorageResolver
+    arguments:
+      - '@config.factory'
+      - '@entity_type.manager'
+      - '@module_handler'
+
+  media_album_av_common.album_lookup:
+    class: Drupal\media_album_av_common\Service\AlbumLookup
+    arguments:
+      - '@entity_type.manager'
+      - '@entity_field.manager'
+      - '@config.factory'
+
   media_album_av_common.grouping_fields:
     class: Drupal\media_album_av_common\Service\AlbumGroupingFieldsService
     arguments:
@@ -46,3 +60,17 @@ services:
       - '@entity_type.manager'
       - '@logger.factory'
       - '@messenger'
+
+  media_album_av_common.media_saver:
+    class: Drupal\media_album_av_common\Service\MediaSaver
+    arguments:
+      - '@entity_type.manager'
+      - '@file_system'
+      - '@file.repository'
+      - '@logger.factory'
+
+  media_album_av_common.album_media_manager:
+    class: Drupal\media_album_av_common\Service\AlbumMediaManager
+    arguments:
+      - '@entity_type.manager'
+      - '@logger.factory'

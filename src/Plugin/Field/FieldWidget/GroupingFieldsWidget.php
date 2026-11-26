@@ -816,7 +816,7 @@ class GroupingFieldsWidget extends WidgetBase implements ContainerFactoryPluginI
 
         if (isset($fields[$field_name])) {
           $settings = $fields[$field_name]->getSettings();
-          if ($settings['target_type'] === 'taxonomy_term') {
+          if (isset($settings['target_type']) && $settings['target_type'] === 'taxonomy_term') {
             $target_bundles = $settings['handler_settings']['target_bundles'] ?? NULL;
             if (!empty($target_bundles) && is_array($target_bundles)) {
               return reset($target_bundles);
@@ -845,7 +845,7 @@ class GroupingFieldsWidget extends WidgetBase implements ContainerFactoryPluginI
 
                   if (isset($media_fields[$field_name])) {
                     $settings = $media_fields[$field_name]->getSettings();
-                    if ($settings['target_type'] === 'taxonomy_term') {
+                    if (isset($settings['target_type']) && $settings['target_type'] === 'taxonomy_term') {
                       $target_bundles = $settings['handler_settings']['target_bundles'] ?? NULL;
                       if (!empty($target_bundles) && is_array($target_bundles)) {
                         return reset($target_bundles);

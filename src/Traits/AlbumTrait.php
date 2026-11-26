@@ -33,11 +33,17 @@ trait AlbumTrait {
     // 2️⃣ Config module
     $config = \Drupal::config('media_album_av.settings');
 
+    // Per-album storage policy (scheme + thumbnail backend), with the global
+    // settings used as defaults.
+    $storage_policy = \Drupal::service('media_album_av_common.album_storage_resolver')
+      ->resolve($album_node);
+
     $event_field = $config->get('event_field');
 
     $album_fields = [
       'album_event_tid' => NULL,
-      'default_storage_location' => $config->get('prefered_storage_location'),
+      'default_storage_location' => $storage_policy['scheme'],
+      'default_thumbnail_storage' => $storage_policy['thumbnail_storage'],
       'default_media_directory' => $config->get('prefered_media_directory'),
     ];
 

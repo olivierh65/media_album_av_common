@@ -489,6 +489,10 @@ class MoveMediaToAlbumAction extends BaseAlbumAction {
     // Show album editable fields - grouped by designation.
     $grouped_media_fields = $this->getAlbumEditableFieldsGrouped($this->albumNode);
 
+    // Precompute album node field values by designation for better matching.
+    // This allows matching fields by label/designation when machine names differ.
+    $album_field_values_by_designation = $this->getAlbumFieldValuesByDesignation($this->albumNode);
+
     if (!empty($grouped_media_fields)) {
       $step_2['grouped_media_fields'] = [
         '#type' => 'details',
@@ -508,13 +512,19 @@ class MoveMediaToAlbumAction extends BaseAlbumAction {
           '#open' => FALSE,
         ];
 
+        // Try to get default value from album node:
+        // 1. First try exact machine name match (existing behavior)
+        $default_from_node = NULL;
         if (($this->albumNode->hasField($field_group['field_names'][0])) &&
-        (!empty($this->albumNode->get($field_group['field_names'][0])->first()))) {
-          $default_from_node = $this->albumNode->get($field_group['field_names'][0])->first()->get('target_id')->getValue();
+            (!empty($this->albumNode->get($field_group['field_names'][0])->first()))) {
+          $tid = $this->albumNode->get($field_group['field_names'][0])->first()->get('target_id')->getValue();
+          $default_from_node = [['target_id' => $tid]];
         }
-        else {
-          $default_from_node = NULL;
+        // 2. Fallback: match by designation (label + vocabulary) if available
+        elseif (isset($album_field_values_by_designation[$designation_key])) {
+          $default_from_node = [['target_id' => $album_field_values_by_designation[$designation_key]]];
         }
+
         $default_value = $this->configuration['grouped_media_fields'][$designation_key] ??
           $default_from_node ?? NULL;
 

@@ -1,6 +1,6 @@
 services:
   media_album_av_common.field_widget_factory:
-    class: Drupal\media_album_av_common\Services\FieldWidgetFactory
+    class: Drupal\media_album_av_common\Service\FieldWidgetFactory
     arguments:
       - '@entity_type.manager'
       - '@string_translation'

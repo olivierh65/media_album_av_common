@@ -59,7 +59,6 @@ draggable-flexgrid:
   css:
     theme:
       css/draggable-flexgrid-admin.css: {}
-      # css/draggable-flexgrid-manage-image.css: {}
       css/draggable-flexgrid-sortable.css: {}
   dependencies:
     - core/drupal

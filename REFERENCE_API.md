@@ -1,6 +1,6 @@
 # 📚 Référence complète des fonctions et méthodes - Module media_album_av_common
 
-**Date**: 9 avril 2026  
+**Date**: 30 novembre 2026  
 **Module**: media_album_av_common  
 **Lieu**: `/web/modules/custom/media_album_av_common`  
 
@@ -245,7 +245,7 @@
 📄 Fichier: `src/Plugin/Action/DeleteMediaWithFiles.php`
 
 | # | Méthode | Paramètres | Retour | Description |
-|---|---------|-----------|--------|-------------|
+|---|--------|-----------|--------|-------------|
 | 1 | `execute()` | `$entity` (EntityInterface = NULL) | **void** | Supprime média et tous ses fichiers associés |
 | 2 | `access()` | `$object` (EntityInterface), `$account` (AccountInterface = NULL), `$return_as_object` (bool = FALSE) | **bool\|AccessResult** | Vérifie si utilisateur peut supprimer média |
 
@@ -255,7 +255,7 @@
 📄 Fichier: `src/Plugin/Action/MoveMediaToDirectory.php`
 
 | # | Méthode | Paramètres | Retour | Description |
-|---|---------|-----------|--------|-------------|
+|---|--------|-----------|--------|-------------|
 | 1 | `__construct()` | `$configuration` (array), `$plugin_id` (string), `$plugin_definition` (array), `$entity_type_manager` (EntityTypeManagerInterface), `$taxonomy_service` (DirectoryService) | **void** | Constructeur - Initialise action déplacement vers répertoire |
 | 2 | `create()` | `$container` (ContainerInterface), `$configuration` (array), `$plugin_id` (string), `$plugin_definition` (array) | **MoveMediaToDirectory** | Factory method statique - Crée instance via DI |
 | 3 | `defaultConfiguration()` | *(aucun)* | **array** | Retourne directory_tid=NULL |
@@ -267,7 +267,7 @@
 📄 Fichier: `src/Plugin/Action/AddMediaToNodeAction.php`
 
 | # | Méthode | Paramètres | Retour | Description |
-|---|---------|-----------|--------|-------------|
+|---|--------|-----------|--------|-------------|
 | 1 | `__construct()` | `$configuration` (array), `$plugin_id` (string), `$plugin_definition` (array), `$entity_type_manager` (EntityTypeManagerInterface) | **void** | Constructeur - Initialise action |
 | 2 | `create()` | `$container` (ContainerInterface), `$configuration` (array), `$plugin_id` (string), `$plugin_definition` (array) | **AddMediaToNodeAction** | Factory method statique - Crée instance via DI |
 | 3 | `defaultConfiguration()` | *(aucun)* | **array** | Retourne node_id=NULL, directory_tid=NULL, field_values=[] |
@@ -296,14 +296,11 @@
 
 | # | Trait | Fichier | Description |
 |---|-------|---------|-------------|
-| 1 | ExifFieldDefinitionsTrait | `src/Traits/ExifFieldDefinitionsTrait.php` | Définitions champs EXIF standards |
-| 2 | CustomFieldsTrait | `src/Traits/CustomFieldsTrait.php` | Logique champs personnalisés |
-| 3 | TaxonomyTrait | `src/Traits/TaxonomyTrait.php` | Gestion taxonomies |
-| 4 | AlbumTrait | `src/Traits/AlbumTrait.php` | Logique albums |
-| 5 | WidgetUpdateTrait | `src/Traits/WidgetUpdateTrait.php` | Mise à jour widgets |
-| 6 | FieldWidgetBuilderTrait | `src/Traits/FieldWidgetBuilderTrait.php` | Construction widgets champs |
-| 7 | ExifFieldDefinitionsTraitMediaAlbum | `src/Traits/ExifFieldDefinitionsTraitMediaAlbum.php` | Définitions EXIF album |
-| 8 | MediaTrait | `src/Traits/MediaTrait.php` | Logique média |
+| 1 | AlbumTrait | `src/Traits/AlbumTrait.php` | Logique albums |
+| 2 | ExifFieldDefinitionsTraitMediaAlbum | `src/Traits/ExifFieldDefinitionsTraitMediaAlbum.php` | Définitions EXIF album |
+| 3 | FieldWidgetBuilderTrait | `src/Traits/FieldWidgetBuilderTrait.php` | Construction widgets champs |
+| 4 | MediaTrait | `src/Traits/MediaTrait.php` | Logique média |
+| 5 | TaxonomyTrait | `src/Traits/TaxonomyTrait.php` | Gestion taxonomies |
 
 *(Contiennent des méthodes protégées/utilitaires pour les classes les utilisant)*
 
@@ -318,9 +315,9 @@
 | **Services** | 6 classes × 2-7 méthodes |
 | **Action Plugins** | 8 classes × 1-6 méthodes |
 | **Field Widgets** | 1 classe × 5 méthodes |
-| **Traits** | 8 (méthodes protégées) |
-| **Total fichiers PHP** | 30 |
-| **Total fonctions/méthodes publiques** | **80+** |
+| **Traits** | 5 (méthodes protégées) |
+| **Total fichiers PHP** | 27 |
+| **Total fonctions/méthodes publiques** | **75+** |
 
 ---
 
@@ -347,4 +344,4 @@ Ce module fournit les **services et actions partagées** pour gestion des albums
 
 ---
 
-**Dernière mise à jour**: 9 avril 2026
+**Dernière mise à jour**: 30 novembre 2026

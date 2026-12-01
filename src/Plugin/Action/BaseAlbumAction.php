@@ -1379,7 +1379,13 @@ abstract class BaseAlbumAction extends ConfigurableActionBase implements Contain
       // Types of fields to exclude (main media content).
       $excluded_field_types = ['image', 'file', 'video_file', 'audio_file', 'document'];
       // Specific field names to exclude (e.g. event group that is deducted from event media).
-      $excluded_field_names = ['field_media_album_av_event_group'];
+      // The gallery visibility flag is managed per media (light table eye icon),
+      // never bulk-applied: a bulk form would otherwise overwrite individual
+      // choices with the form default (unchecked = hidden).
+      $excluded_field_names = [
+        'field_media_album_av_event_group',
+        'field_media_album_av_in_gallery',
+      ];
       // Load fields from ALL acceptable media bundles and group by designation.
       foreach ($media_bundles_to_load as $media_bundle) {
         $query = $this->entityTypeManager->getStorage('field_config')
@@ -1923,6 +1929,12 @@ abstract class BaseAlbumAction extends ConfigurableActionBase implements Contain
 
         // Apply the value to all fields in this group that exist on this media.
         foreach ($field_names as $field_name) {
+          // The gallery visibility flag is managed per media (light table eye
+          // icon) and must never be bulk-overwritten, even if a stale form
+          // configuration still references it.
+          if ($field_name === 'field_media_album_av_in_gallery') {
+            continue;
+          }
           if ($media->hasField($field_name)) {
             if (is_array($field_value) && isset($field_value['value'])) {
               $value_to_set = $field_value['value'];

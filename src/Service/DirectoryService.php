@@ -835,8 +835,9 @@ class DirectoryService {
    *   The ID of the depot.
    * @param string $user_folder_name
    *   The name of the user folder (e.g., "olivier.duchemin").
-   * @param string|null $subfolder_name
-   *   The optional subfolder name (e.g., "morning").
+   * @param string|array|null $subfolder_name
+   *   The optional subfolder name (e.g., "morning"), or an ordered array of
+   *   subfolder names to create a nested hierarchy.
    *
    * @return int|null
    *   The ID of the created/found term, or NULL if Media Directories is not enabled.
@@ -866,12 +867,26 @@ class DirectoryService {
     // 1. Create/retrieve the term for the user folder
     $user_term_id = $this->getOrCreateTerm($vocabulary_id, $user_folder_name, $parent_tid);
 
-    // 2. If a subfolder is specified, create it under the user folder
-    if (!empty($subfolder_name)) {
-      return $this->getOrCreateTerm($vocabulary_id, $subfolder_name, $user_term_id);
+    // Normalize the optional subfolder hierarchy. A string is kept for
+    // backward compatibility; an array allows recursive folder uploads.
+    $segments = [];
+    if (is_array($subfolder_name)) {
+      $segments = $subfolder_name;
+    }
+    elseif ($subfolder_name !== NULL && $subfolder_name !== '') {
+      $segments = [$subfolder_name];
     }
 
-    return $user_term_id;
+    // 2. Create/retrieve each nested subfolder under the user folder.
+    $parent = $user_term_id;
+    foreach ($segments as $segment) {
+      if ($segment === NULL || $segment === '') {
+        continue;
+      }
+      $parent = $this->getOrCreateTerm($vocabulary_id, $segment, $parent);
+    }
+
+    return $parent;
   }
 
   /**

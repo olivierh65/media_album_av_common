@@ -290,15 +290,41 @@ class SetAlbumAccessAction extends BaseAlbumAction {
   /**
    * {@inheritdoc}
    *
-   * Single-entity execution path used by MediaActionService::executeActionOnMedia().
-   * The album comes from the action configuration (set when the dialog opens
-   * with the light table group context).
+   * Light table execution path: the action is created with the selected
+   * items as configuration (see MediaLightTableActionsForm::callbackExecuteAction),
+   * each item carrying media_id + nid. The album is taken from the first
+   * item; roles/gallery come from the submitted configuration form.
    */
   public function execute($entity = NULL) {
-    if (!$entity || $entity->getEntityTypeId() !== 'media') {
+    $items = [];
+    if (is_array($this->configuration)) {
+      // Direct array of items (callbackExecuteAction passes selected_items).
+      if (isset($this->configuration[0]) && is_array($this->configuration[0])) {
+        $items = $this->configuration;
+      }
+      elseif (!empty($this->configuration['selected_items']) && is_array($this->configuration['selected_items'])) {
+        $items = $this->configuration['selected_items'];
+      }
+    }
+    // Single-entity fallback (MediaActionService::executeActionOnMedia).
+    if (empty($items) && $entity && $entity->getEntityTypeId() === 'media') {
+      $items = [['media_id' => $entity->id(), 'nid' => $this->configuration['album_id'] ?? 0]];
+    }
+    if (empty($items)) {
       return NULL;
     }
-    $album_id = (int) ($this->configuration['album_id'] ?? 0);
+
+    // Album from the first item (all items share the light table group).
+    $album_id = 0;
+    foreach ($items as $item) {
+      if (is_array($item) && !empty($item['nid'])) {
+        $album_id = (int) $item['nid'];
+        break;
+      }
+    }
+    if (!$album_id) {
+      $album_id = (int) ($this->configuration['album_id'] ?? 0);
+    }
     if (!$album_id) {
       return NULL;
     }
@@ -306,13 +332,39 @@ class SetAlbumAccessAction extends BaseAlbumAction {
     if (!$album || $album->bundle() !== 'media_album_av' || !$album->hasField('field_media_album_av_media')) {
       return NULL;
     }
-    $mid = (int) $entity->id();
+
+    $mids = [];
+    foreach ($items as $item) {
+      $mid = is_array($item) ? ($item['media_id'] ?? NULL) : NULL;
+      if ($mid === NULL && $entity) {
+        $mid = $entity->id();
+      }
+      if (is_numeric($mid)) {
+        $mids[] = (int) $mid;
+      }
+    }
+    $mids = array_values(array_unique(array_filter($mids)));
+    if (empty($mids)) {
+      return NULL;
+    }
+
     $mode = $this->configuration['mode'] ?? 'replace';
     $new_roles = $this->configuration['allowed_roles'] ?? [];
+    if (!is_array($new_roles)) {
+      $new_roles = [$new_roles];
+    }
+    $new_roles = array_values(array_unique(array_filter(array_map('strval', $new_roles), function ($v) {
+      return $v !== '' && $v !== '0';
+    })));
     $gallery = $this->configuration['in_album_gallery'] ?? NULL;
+    if ($gallery === '') {
+      $gallery = NULL;
+    }
 
+    $updated = [];
     foreach ($album->get('field_media_album_av_media') as $item) {
-      if ((int) ($item->target_id ?? 0) !== $mid) {
+      $mid = (int) ($item->target_id ?? 0);
+      if (!in_array($mid, $mids, TRUE)) {
         continue;
       }
       $current = method_exists($item, 'getAllowedRoles') ? $item->getAllowedRoles() : [];
@@ -331,7 +383,7 @@ class SetAlbumAccessAction extends BaseAlbumAction {
       else {
         $item->set('allowed_roles', $final ? json_encode($final) : NULL);
       }
-      if ($gallery !== NULL && $gallery !== '') {
+      if ($gallery !== NULL) {
         if (method_exists($item, 'setInAlbumGallery')) {
           $item->setInAlbumGallery((bool) $gallery);
         }
@@ -339,10 +391,12 @@ class SetAlbumAccessAction extends BaseAlbumAction {
           $item->set('in_album_gallery', (int) $gallery);
         }
       }
-      $album->save();
-      return $mid;
+      $updated[] = $mid;
     }
-    return NULL;
+    if (!empty($updated)) {
+      $album->save();
+    }
+    return $updated;
   }
 
   /**

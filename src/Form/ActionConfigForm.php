@@ -460,11 +460,89 @@ class ActionConfigForm extends FormBase {
 
       break;
 
+      case 'media_album_av_set_access':
+        return $this->doSetAlbumAccess($action_id, $values, $response, $action_manager);
+
+      break;
+
       default:
         $response['status'] = 'error';
         $response['response'][] = new MessageCommand($this->t('Unknown action.'), NULL, ['type' => 'error']);
     }
     return $response;
+  }
+
+  /**
+   * Exécute l'action de droits d'accès par album sur les médias sélectionnés.
+   */
+  private function doSetAlbumAccess($action_id, $values, $response, $action_manager) {
+    $data = json_decode($values['prepared_data'], TRUE);
+
+    if (empty($data['selected_items'])) {
+      $response['response'][] = new MessageCommand(
+        $this->t('No media selected.'), NULL,
+        ['type' => 'warning']
+      );
+      $response['status'] = 'warning';
+      return $response;
+    }
+
+    $entities = [];
+    $album_id = NULL;
+    foreach ($data['selected_items'] as $item) {
+      if (!empty($item['media_id'])) {
+        $media = $this->entityTypeManager
+          ->getStorage('media')
+          ->load($item['media_id']);
+        if ($media) {
+          $entities[] = $media;
+        }
+      }
+      // L'album est porté par chaque item (nid du groupe light table).
+      if (empty($album_id) && !empty($item['nid'])) {
+        $album_id = (int) $item['nid'];
+      }
+    }
+
+    if (empty($entities)) {
+      $response['response'][] = new MessageCommand(
+        $this->t('No valid media found to process.'), NULL,
+        ['type' => 'warning']
+      );
+      $response['status'] = 'warning';
+      return $response;
+    }
+
+    $mode = $values['mode'] ?? 'replace';
+    $allowed_roles = [];
+    foreach ((array) ($values['allowed_roles'] ?? []) as $rid => $checked) {
+      if (!empty($checked) && $checked !== 0 && $checked !== '0') {
+        $allowed_roles[] = is_string($rid) && !is_numeric($rid) ? $rid : (string) $checked;
+      }
+    }
+    // Normaliser : checkboxes renvoient [rid => rid] ou [0 => rid].
+    $allowed_roles = array_values(array_unique(array_filter($allowed_roles, function ($v) {
+      return is_string($v) && $v !== '' && $v !== '0';
+    })));
+    $gallery = $values['in_album_gallery'] ?? NULL;
+    if ($gallery === '' || $gallery === NULL) {
+      $gallery = NULL;
+    }
+    else {
+      $gallery = (int) $gallery;
+    }
+
+    $action = $action_manager->createInstance($action_id, [
+      'album_id' => $album_id ?: NULL,
+      'mode' => $mode,
+      'allowed_roles' => $allowed_roles,
+      'in_album_gallery' => $gallery,
+    ]);
+
+    return $action->executeMultiple([
+      'album_id' => $album_id,
+      'entities' => $entities,
+    ]);
   }
 
   /**

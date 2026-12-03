@@ -5,6 +5,7 @@ namespace Drupal\media_album_av_common\Plugin\Action;
 use Drupal\Core\Ajax\MessageCommand;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Form\FormStateInterface;
+use Drupal\Core\Session\AccountInterface;
 use Drupal\media_album_av_common\Service\DirectoryService;
 use Drupal\user\Entity\Role;
 

@@ -44,6 +44,10 @@ class MoveMediaToAlbumAction extends BaseAlbumAction {
     $moved_ids = [];
 
     foreach ($data['entities'] as $entity) {
+      // Reload the album before each media so the in-memory field values
+      // include the references added by previous iterations. Otherwise
+      // each save() overwrites them and only the last media stays linked.
+      $this->albumNode = NULL;
       switch ($this->execute($data['album_id'], $entity)) {
         case 'skipped':
           $skipped++;

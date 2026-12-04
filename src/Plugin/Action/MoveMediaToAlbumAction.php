@@ -156,8 +156,21 @@ class MoveMediaToAlbumAction extends BaseAlbumAction {
         ]);
       }
 
-      // Move the physical files to the corresponding directory.
-      $this->taxonomyService->moveMediaFilesToDirectory($entity, $this->configuration['directory_tid'], TRUE);
+      // Move the physical files to the corresponding directory, honouring
+      // the album storage policy (field_media_album_av_storage, e.g. S3).
+      $target_scheme = NULL;
+      try {
+        $policy = \Drupal::service('media_album_av_common.album_storage_resolver')
+          ->resolve($this->albumNode);
+        $target_scheme = $policy['scheme'] ?? NULL;
+      }
+      catch (\Exception $e) {
+        \Drupal::logger('media_drop')->warning('Could not resolve album storage policy for album @nid: @message', [
+          '@nid' => $this->albumNode->id(),
+          '@message' => $e->getMessage(),
+        ]);
+      }
+      $this->taxonomyService->moveMediaFilesToDirectory($entity, $this->configuration['directory_tid'], TRUE, $target_scheme);
     }
     else {
       \Drupal::logger('media_drop')->notice('execute() - No directory_tid configured (value: @val)', [

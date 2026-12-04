@@ -560,18 +560,24 @@ class DirectoryService {
    *   The ID of the new directory term (NULL or 0 for root).
    * @param bool $is_leaf
    *   Whether the new term is a leaf in the taxonomy tree.
+   * @param string|null $target_scheme
+   *   Optional target storage scheme (e.g. 'albumav', 'private', 'public').
+   *   When provided, the files are moved to this scheme instead of the
+   *   media's current one. Used by the "Move to Album" action so the album's
+   *   storage policy (field_media_album_av_storage) is honoured.
    *
    * @return bool
    *   TRUE if the move was successful, FALSE otherwise.
    */
-  public function moveMediaFilesToDirectory($media, $new_term_id = NULL, $is_leaf = FALSE) {
+  public function moveMediaFilesToDirectory($media, $new_term_id = NULL, $is_leaf = FALSE, ?string $target_scheme = NULL) {
     if (!$media) {
       return FALSE;
     }
 
     try {
-      // Get the media URI scheme first.
-      $uri_scheme = $this->getMediaURIScheme($media);
+      // Target scheme wins when provided (album storage policy); otherwise
+      // keep the media's current scheme.
+      $uri_scheme = $target_scheme ?: $this->getMediaURIScheme($media);
       if (!$uri_scheme) {
         $this->getLogger()->notice('Could not determine URI scheme for media @mid', ['@mid' => $media->id()]);
         return FALSE;

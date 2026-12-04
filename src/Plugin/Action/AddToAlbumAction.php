@@ -143,7 +143,8 @@ class AddToAlbumAction extends BaseAlbumAction {
     }
 
     foreach ($field_configs as $field_config) {
-      if ($field_config->get('field_type') === 'entity_reference') {
+      $field_type = $field_config->get('field_type');
+      if ($field_type === 'entity_reference' || $field_type === 'media_album_media_reference') {
         $field_name = $field_config->getName();
 
         if ($field_config->getSetting('target_type') === 'media') {

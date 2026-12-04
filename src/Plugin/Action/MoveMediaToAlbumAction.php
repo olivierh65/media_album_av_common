@@ -191,7 +191,8 @@ class MoveMediaToAlbumAction extends BaseAlbumAction {
     }
 
     foreach ($field_configs as $field_config) {
-      if ($field_config->get('field_type') === 'entity_reference') {
+      $field_type = $field_config->get('field_type');
+      if ($field_type === 'entity_reference' || $field_type === 'media_album_media_reference') {
         $field_name = $field_config->getName();
 
         if ($field_config->getSetting('target_type') === 'media') {
@@ -931,7 +932,7 @@ class MoveMediaToAlbumAction extends BaseAlbumAction {
         ->getQuery()
         ->condition('entity_type', 'node')
         ->condition('bundle', $node->bundle())
-        ->condition('field_type', 'entity_reference');
+        ->condition('field_type', ['entity_reference', 'media_album_media_reference'], 'IN');
 
       $field_ids = $query->execute();
 
@@ -1051,7 +1052,8 @@ class MoveMediaToAlbumAction extends BaseAlbumAction {
     }
 
     foreach ($field_configs as $field_config) {
-      if ($field_config->get('field_type') === 'entity_reference') {
+      $field_type = $field_config->get('field_type');
+      if ($field_type === 'entity_reference' || $field_type === 'media_album_media_reference') {
         if ($field_config->getSetting('target_type') === 'media') {
           $field_name = $field_config->getName();
 

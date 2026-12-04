@@ -275,10 +275,9 @@ class AlbumLookup {
     }
 
     foreach ($definitions as $field_name => $definition) {
-      if ($definition->getType() !== 'entity_reference') {
-        continue;
-      }
-      if ($definition->getSetting('target_type') !== 'media') {
+      $field_type = $definition->getType();
+      if (($field_type !== 'entity_reference' && $field_type !== 'media_album_media_reference') ||
+          $definition->getSetting('target_type') !== 'media') {
         continue;
       }
       $fields[$field_name] = $field_name;

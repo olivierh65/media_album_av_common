@@ -489,7 +489,7 @@ class GroupingFieldsWidget extends WidgetBase implements ContainerFactoryPluginI
 
       foreach ($field_definitions as $field_name => $field_def) {
         $field_type = $field_def->getType();
-        if (in_array($field_type, ['string', 'string_long', 'text', 'text_long', 'text_with_summary', 'datetime', 'daterange', 'timestamp', 'created', 'changed', 'entity_reference']) && ($field_type !== 'entity_reference' || $field_def->getSetting('target_type') === 'taxonomy_term')) {
+        if (in_array($field_type, ['string', 'string_long', 'text', 'text_long', 'text_with_summary', 'datetime', 'daterange', 'timestamp', 'created', 'changed', 'entity_reference', 'media_album_media_reference']) && ($field_type !== 'entity_reference' && $field_type !== 'media_album_media_reference' || $field_def->getSetting('target_type') === 'taxonomy_term')) {
           $options[$field_type . '|' . $field_name] = $field_def->getLabel() ?: $field_name;
         }
       }
@@ -532,7 +532,8 @@ class GroupingFieldsWidget extends WidgetBase implements ContainerFactoryPluginI
 
       // Collect all accepted media bundles from node media reference fields.
       foreach ($node_fields as $field_def) {
-        if ($field_def->getType() === 'entity_reference'
+        $field_type = $field_def->getType();
+        if ($field_type === 'entity_reference'
           && $field_def->getSetting('target_type') === 'media') {
           $handler_settings = $field_def->getSetting('handler_settings') ?? [];
           foreach (($handler_settings['target_bundles'] ?? []) as $media_bundle) {
@@ -653,7 +654,7 @@ class GroupingFieldsWidget extends WidgetBase implements ContainerFactoryPluginI
         $fields = $node->getFields();
         foreach ($fields as $field) {
           $field_def = $field->getFieldDefinition();
-          if ($field_def->getType() === 'entity_reference' &&
+          if (($field_def->getType() === 'entity_reference' || $field_def->getType() === 'media_album_media_reference') &&
             $field_def->getSetting('target_type') === 'media') {
 
             $values = $field->getValue();
@@ -833,7 +834,7 @@ class GroupingFieldsWidget extends WidgetBase implements ContainerFactoryPluginI
 
           // Look for media reference field (e.g., field_media_album_av_media).
           foreach ($node_fields as $fname => $fdef) {
-            if ($fdef->getType() === 'entity_reference' && $fdef->getSetting('target_type') === 'media') {
+            if (($fdef->getType() === 'entity_reference' || $fdef->getType() === 'media_album_media_reference') && $fdef->getSetting('target_type') === 'media') {
               $handler_settings = $fdef->getSetting('handler_settings');
               $media_types = $handler_settings['target_bundles'] ?? [];
 

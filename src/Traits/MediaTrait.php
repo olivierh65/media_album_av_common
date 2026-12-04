@@ -162,14 +162,10 @@ trait MediaTrait {
     foreach ($entity->getFieldDefinitions() as $field_name => $field_definition) {
       $field_type = $field_definition->getType();
 
-      // Check if it's an entity_reference field.
-      if ($field_type === 'entity_reference') {
-        $settings = $field_definition->getSettings();
-
-        // Check if it references media.
-        if (isset($settings['target_type']) && $settings['target_type'] === 'media') {
-          return $field_name;
-        }
+      // Check if it's a media reference field.
+      $settings = $field_definition->getSetting('target_type') ?? NULL;
+      if (($field_type === 'entity_reference' || $field_type === 'media_album_media_reference') && $settings === 'media') {
+        return $field_name;
       }
     }
 

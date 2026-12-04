@@ -424,9 +424,12 @@ abstract class BaseAlbumAction extends ConfigurableActionBase implements Contain
           continue;
         }
 
-        // Only check entity_reference fields targeting media.
+        // Only check media reference fields targeting media.
+        // Accept both the core 'entity_reference' type and the custom
+        // 'media_album_media_reference' type (which extends entity_reference).
+        $field_type = $field->getType();
         if (
-        $field->getType() !== 'entity_reference' ||
+        ($field_type !== 'entity_reference' && $field_type !== 'media_album_media_reference') ||
         $field->getSetting('target_type') !== 'media'
         ) {
           continue;
@@ -500,7 +503,8 @@ abstract class BaseAlbumAction extends ConfigurableActionBase implements Contain
 
       $compatible_bundles = [];
       foreach ($field_configs as $field_config) {
-        if ($field_config->get('field_type') === 'entity_reference') {
+        $field_type = $field_config->get('field_type');
+        if ($field_type === 'entity_reference' || $field_type === 'media_album_media_reference') {
           if ($field_config->getSetting('target_type') === 'media') {
             $target_bundles = $field_config->getSetting('handler_settings')['target_bundles'] ?? [];
             // If no bundles are restricted, all are compatible.
@@ -674,7 +678,7 @@ abstract class BaseAlbumAction extends ConfigurableActionBase implements Contain
         ->getQuery()
         ->condition('entity_type', 'node')
         ->condition('bundle', $node->bundle())
-        ->condition('field_type', 'entity_reference');
+        ->condition('field_type', ['entity_reference', 'media_album_media_reference'], 'IN');
 
       $field_ids = $query->execute();
 
@@ -737,7 +741,7 @@ abstract class BaseAlbumAction extends ConfigurableActionBase implements Contain
         ->getQuery()
         ->condition('entity_type', 'node')
         ->condition('bundle', $node->bundle())
-        ->condition('field_type', 'entity_reference');
+        ->condition('field_type', ['entity_reference', 'media_album_media_reference'], 'IN');
 
       $field_ids = $query->execute();
 
@@ -1061,7 +1065,8 @@ abstract class BaseAlbumAction extends ConfigurableActionBase implements Contain
     }
 
     foreach ($field_configs as $field_config) {
-      if ($field_config->get('field_type') === 'entity_reference') {
+      $field_type = $field_config->get('field_type');
+      if ($field_type === 'entity_reference' || $field_type === 'media_album_media_reference') {
         if ($field_config->getSetting('target_type') === 'media') {
           $field_name = $field_config->getName();
 
@@ -1147,7 +1152,7 @@ abstract class BaseAlbumAction extends ConfigurableActionBase implements Contain
         ->getQuery()
         ->condition('entity_type', 'node')
         ->condition('bundle', $node->bundle())
-        ->condition('field_type', 'entity_reference');
+        ->condition('field_type', ['entity_reference', 'media_album_media_reference'], 'IN');
 
       $field_ids = $query->execute();
       $media_field = NULL;
@@ -1324,7 +1329,7 @@ abstract class BaseAlbumAction extends ConfigurableActionBase implements Contain
         ->getQuery()
         ->condition('entity_type', 'node')
         ->condition('bundle', $node->bundle())
-        ->condition('field_type', 'entity_reference');
+        ->condition('field_type', ['entity_reference', 'media_album_media_reference'], 'IN');
 
       $field_ids = $query->execute();
       $media_field = NULL;
@@ -1427,7 +1432,7 @@ abstract class BaseAlbumAction extends ConfigurableActionBase implements Contain
               }
             }
             // Also handle entity_reference fields to include related entity fields.
-            elseif ($field_type === 'entity_reference' && !$is_base_field) {
+            elseif (($field_type === 'entity_reference' || $field_type === 'media_album_media_reference') && !$is_base_field) {
               $target_type = $field_config->getSetting('target_type');
               $target_bundles = $field_config->getSetting('handler_settings')['target_bundles'] ?? [];
 
@@ -1607,7 +1612,7 @@ abstract class BaseAlbumAction extends ConfigurableActionBase implements Contain
         ->getQuery()
         ->condition('entity_type', 'node')
         ->condition('bundle', $node->bundle())
-        ->condition('field_type', 'entity_reference');
+        ->condition('field_type', ['entity_reference', 'media_album_media_reference'], 'IN');
 
       $field_ids = $query->execute();
       $media_field = NULL;

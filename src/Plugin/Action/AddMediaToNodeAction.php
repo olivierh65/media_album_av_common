@@ -239,7 +239,8 @@ class AddMediaToNodeAction extends ConfigurableActionBase implements ContainerFa
 
       // Check if any field references media.
       foreach ($fields as $field) {
-        if ($field->get('field_type') === 'entity_reference') {
+        $field_type = $field->get('field_type');
+        if ($field_type === 'entity_reference' || $field_type === 'media_album_media_reference') {
           $settings = $field->get('settings');
           if ($settings['target_type'] === 'media') {
             // This bundle has media fields, load some nodes.
@@ -286,7 +287,8 @@ class AddMediaToNodeAction extends ConfigurableActionBase implements ContainerFa
 
     foreach ($field_configs as $field_config) {
       // Only get media reference fields.
-      if ($field_config->get('field_type') === 'entity_reference') {
+      $field_type = $field_config->get('field_type');
+      if ($field_type === 'entity_reference' || $field_type === 'media_album_media_reference') {
         $settings = $field_config->get('settings');
         if ($settings['target_type'] === 'media') {
           // Check if node has this field and it's not empty.

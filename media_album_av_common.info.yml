@@ -9,3 +9,4 @@ dependencies:
   - drupal:taxonomy
   - drupal:views
   - better_exposed_filters
+  - drupal:select2

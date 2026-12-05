@@ -1,0 +1,4 @@
+manage_media_albums:
+  title: 'Manage media albums (editor)'
+  description: 'Access the album editor (drag & drop, bulk actions) and the gallery link from the dashboard.'
+  restrict access: true

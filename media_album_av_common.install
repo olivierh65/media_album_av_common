@@ -81,3 +81,19 @@ function _media_album_av_common_create_default_terms() {
     }
   }
 }
+
+/**
+ * Restrict the media album editor view to the "manage media albums"
+ * permission instead of the generic "access content".
+ */
+function media_album_av_common_update_10001(): string {
+  $config = \Drupal::configFactory()->getEditable('views.view.media_album_av_editor');
+  if ($config->isNew()) {
+    return t('View media_album_av_editor not found; nothing to do.');
+  }
+  $config->set('display.default.display_options.access', [
+    'type' => 'perm',
+    'options' => ['perm' => 'manage_media_albums'],
+  ])->save();
+  return t('Media album editor view restricted to the "manage media albums" permission.');
+}

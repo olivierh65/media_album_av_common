@@ -174,3 +174,43 @@ function media_album_av_common_theme($existing, $type, $theme, $path) {
     ],
   ];
 }
+
+/**
+ * Implements hook_file_url_alter().
+ *
+ * Force tous les fichiers albumav:// à passer par le proxy Drupal
+ * /media/secure/{fid} (FileProxyController::serve), car le navigateur n'a pas
+ * accès direct au bucket S3 ht2-storage (seul le serveur PHP y a accès). Le
+ * proxy gère les requêtes Range (lecture vidéo par morceaux) et le contrôle
+ * d'accès par média/album.
+ *
+ * Les schemes private:// et public:// sont laissés tels quels : ils sont
+ * servis nativement par Drupal et n'ont pas besoin du proxy.
+ *
+ * @param string $uri
+ *   URI du fichier (passé par référence, modifié si nécessaire).
+ */
+function media_album_av_common_file_url_alter(&$uri): void {
+  static $uri_to_fid = [];
+
+  $scheme = \Drupal::service('stream_wrapper_manager')->getScheme($uri);
+  if ($scheme !== 'albumav') {
+    return;
+  }
+  // Déjà une URL de proxy ou externe : ne pas toucher (évite toute boucle).
+  if (str_starts_with($uri, '/media/secure/') || str_starts_with($uri, 'http://') || str_starts_with($uri, 'https://')) {
+    return;
+  }
+
+  if (!isset($uri_to_fid[$uri])) {
+    $fid = \Drupal::database()
+      ->query('SELECT fid FROM {file_managed} WHERE uri = :uri', [':uri' => $uri])
+      ->fetchField();
+    $uri_to_fid[$uri] = $fid ?: FALSE;
+  }
+  if (!$uri_to_fid[$uri]) {
+    return;
+  }
+
+  $uri = '/media/secure/' . (int) $uri_to_fid[$uri];
+}

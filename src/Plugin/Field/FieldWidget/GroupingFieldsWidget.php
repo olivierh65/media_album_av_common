@@ -10,6 +10,7 @@ use Drupal\Core\Plugin\ContainerFactoryPluginInterface;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Drupal\media_album_av_common\Service\AlbumGroupingFieldsService;
 use Drupal\media_album_av_common\Service\DirectoryService;
+use Drupal\media_album_av_common\Service\TaxonomyHierarchyProvider;
 use Drupal\Component\Utility\NestedArray;
 use Drupal\image\Entity\ImageStyle;
 
@@ -41,10 +42,18 @@ class GroupingFieldsWidget extends WidgetBase implements ContainerFactoryPluginI
    */
   protected $directoryService;
 
-  public function __construct($plugin_id, $plugin_definition, FieldDefinitionInterface $field_definition, array $settings, array $third_party_settings, AlbumGroupingFieldsService $grouping_fields_service, DirectoryService $directory_service) {
+  /**
+   * The taxonomy hierarchy provider (single source of truth).
+   *
+   * @var \Drupal\media_album_av_common\Service\TaxonomyHierarchyProvider
+   */
+  protected $hierarchyProvider;
+
+  public function __construct($plugin_id, $plugin_definition, FieldDefinitionInterface $field_definition, array $settings, array $third_party_settings, AlbumGroupingFieldsService $grouping_fields_service, DirectoryService $directory_service, TaxonomyHierarchyProvider $hierarchy_provider) {
     parent::__construct($plugin_id, $plugin_definition, $field_definition, $settings, $third_party_settings);
     $this->groupingFieldsService = $grouping_fields_service;
     $this->directoryService = $directory_service;
+    $this->hierarchyProvider = $hierarchy_provider;
   }
 
   /**
@@ -58,7 +67,8 @@ class GroupingFieldsWidget extends WidgetBase implements ContainerFactoryPluginI
     $configuration['settings'],
     $configuration['third_party_settings'],
     $container->get('media_album_av_common.grouping_fields'),
-    $container->get('media_album_av_common.directory_service')
+    $container->get('media_album_av_common.directory_service'),
+    $container->get('media_album_av_common.taxonomy_hierarchy_provider')
     );
   }
 
@@ -271,8 +281,8 @@ class GroupingFieldsWidget extends WidgetBase implements ContainerFactoryPluginI
         // Get the vocabulary ID based on entity type and node context.
         $vocab_id = $this->getVocabularyForField($clean_field_name, $entity_type, $form_state);
 
-        // Get terms, filtered by those used in album medias if applicable.
-        $terms = $this->getFilteredTermsForField($clean_field_name, $entity_type, $vocab_id, $form_state);
+        // Termes via la source unique (provider common, toujours disponible).
+        $terms = $this->getOrderedTermsForWidget($clean_field_name, $entity_type, $vocab_id, $form_state, $data['terms'] ?? []);
 
         if (!empty($terms)) {
           // Sort terms by their saved weights.
@@ -347,22 +357,22 @@ class GroupingFieldsWidget extends WidgetBase implements ContainerFactoryPluginI
   /**
    * Get available grouping field options from the service.
    *
+   * Source unique : media_album_av_common.taxonomy_hierarchy_provider
+   * (même liste que la modale JS : champs entity_reference -> taxonomy_term
+   * uniquement). Aucune divergence possible entre /admin/content/edit et
+   * grouping_hierarchy_ui.
+   *
    * @return array
    *   Array of field options keyed by 'entity_type:field_name'.
    */
   protected function getFieldOptions() {
     $options = [];
     try {
-      $node_fields = $this->groupingFieldsService->getNodeFields();
-      foreach ($node_fields as $fn => $cfg) {
-        $options['node:' . $fn] = $cfg['label'] . ' (Album)';
-      }
-      $media_fields = $this->groupingFieldsService->getMediaFields();
-      foreach ($media_fields as $fn => $cfg) {
-        $options['media:' . $fn] = $cfg['label'] . ' (Media)';
+      foreach ($this->hierarchyProvider->getAllTaxonomies() as $taxo) {
+        $options[$taxo['prefixed_field']] = $taxo['label'];
       }
     }
-    catch (\Exception $e) {
+    catch (\Throwable $e) {
       \Drupal::logger('media_album_av_common')->error(
       'Error getting field options: @message',
       ['@message' => $e->getMessage()]
@@ -420,6 +430,136 @@ class GroupingFieldsWidget extends WidgetBase implements ContainerFactoryPluginI
     }
 
     return $result;
+  }
+
+  /**
+   * Termes ordonnés pour le widget, via la source unique.
+   *
+   * Délègue à media_album_av_common.taxonomy_hierarchy_provider::getTerms()
+   * (même ordre que la modale JS : poids album > ordre global >
+   * alphabétique), limité aux termes utilisés dans l'album (+ Non classé).
+   * Aucun fallback legacy : le provider vit dans ce même module, il est
+   * toujours disponible.
+   *
+   * @return array [tid => label] déjà ordonnés.
+   */
+  protected function getOrderedTermsForWidget($field_name, $entity_type, $vocab_id, FormStateInterface $form_state, array $album_weights = []) {
+    $used_tids = NULL;
+    try {
+      $entity = $form_state->getFormObject()->getEntity();
+      if ($entity && $entity->getEntityTypeId() === 'node') {
+        $used_tids = $this->hierarchyProvider->getUsedTermIds($entity, $entity_type, $field_name);
+      }
+    }
+    catch (\Throwable) {
+      $used_tids = NULL;
+    }
+    $ordered = $this->hierarchyProvider->getTerms($field_name, $vocab_id ? [$vocab_id] : [], $album_weights, $used_tids);
+    $out = [];
+    foreach ($ordered as $t) {
+      $out[$t['id']] = $t['label'];
+    }
+    return $out;
+  }
+
+  /**
+   * Get the vocabulary ID for a field based on entity context.
+   *
+   * Conservé : résout le vocabulaire depuis la définition du champ
+   * (passé ensuite au provider comme filtre $vids).
+   *
+   * @param string $field_name
+   *   The field name (without entity type prefix).
+   * @param string $entity_type
+   *   The entity type (e.g., 'media', 'node').
+   * @param \Drupal\Core\Form\FormStateInterface $form_state
+   *   The form state to extract entity context.
+   *
+   * @return string|null
+   *   The vocabulary ID, or NULL if not determined.
+   */
+  protected function getVocabularyForField($field_name, $entity_type, FormStateInterface $form_state) {
+    try {
+      $entity = $form_state->getFormObject()->getEntity();
+
+      if ($entity_type === 'node' && $entity->getEntityTypeId() === 'node') {
+        // For node fields, get vocabulary from the node field config.
+        $field_manager = \Drupal::service('entity_field.manager');
+        $fields = $field_manager->getFieldDefinitions('node', $entity->bundle());
+
+        if (isset($fields[$field_name])) {
+          $settings = $fields[$field_name]->getSettings();
+          if (isset($settings['target_type']) && $settings['target_type'] === 'taxonomy_term') {
+            $target_bundles = $settings['handler_settings']['target_bundles'] ?? NULL;
+            if (!empty($target_bundles) && is_array($target_bundles)) {
+              return reset($target_bundles);
+            }
+          }
+        }
+      }
+      elseif ($entity_type === 'media') {
+        // For media fields, get vocabulary directly from media_type field config.
+        // The field is attached to the media type itself, not through node reference.
+        if ($entity->getEntityTypeId() === 'node') {
+          $field_manager = \Drupal::service('entity_field.manager');
+          $node_fields = $field_manager->getFieldDefinitions('node', $entity->bundle());
+
+          // Look for media reference field (e.g., field_media_album_av_media).
+          foreach ($node_fields as $fname => $fdef) {
+            if (($fdef->getType() === 'entity_reference' || $fdef->getType() === 'media_album_media_reference') && $fdef->getSetting('target_type') === 'media') {
+              $handler_settings = $fdef->getSetting('handler_settings');
+              $media_types = $handler_settings['target_bundles'] ?? [];
+
+              if (!empty($media_types)) {
+                // Loop through all media types to find the field with its taxonomy.
+                // use the first matching one.
+                foreach ($media_types as $media_type) {
+                  $media_fields = $field_manager->getFieldDefinitions('media', $media_type);
+
+                  if (isset($media_fields[$field_name])) {
+                    $settings = $media_fields[$field_name]->getSettings();
+                    if (isset($settings['target_type']) && $settings['target_type'] === 'taxonomy_term') {
+                      $target_bundles = $settings['handler_settings']['target_bundles'] ?? NULL;
+                      if (!empty($target_bundles) && is_array($target_bundles)) {
+                        return reset($target_bundles);
+                      }
+                    }
+                  }
+                }
+              }
+              break;
+            }
+          }
+        }
+      }
+    }
+    catch (\Exception $e) {
+      \Drupal::logger('media_album_av_common')->debug(
+        'Could not determine vocabulary for field @field: @message',
+        [
+          '@field' => $field_name,
+          '@message' => $e->getMessage(),
+        ]
+          );
+    }
+
+    return NULL;
+  }
+
+  /**
+   * Custom validation for grouping field values.
+   *
+   * Allows JSON string values for the grouping configuration.
+   *
+   * @param array $element
+   *   The form element.
+   * @param \Drupal\Core\Form\FormStateInterface $form_state
+   *   The form state.
+   */
+  public static function validateGroupingFieldset(array $element, FormStateInterface $form_state) {
+    // This validation is intentionally empty to allow custom JSON values
+    // The actual data transformation happens in massageFormValues().
+    // This prevents the default field validation from rejecting our JSON values.
   }
 
   /**
@@ -573,321 +713,7 @@ class GroupingFieldsWidget extends WidgetBase implements ContainerFactoryPluginI
     return $options;
   }
 
-  /**
-   * Get filtered taxonomy terms based on album medias.
-   *
-   * If the album (node) contains medias, returns only terms used in those
-   * medias. Otherwise, returns all terms for the vocabulary.
-   *
-   * @param string $field_name
-   *   The field name (without entity type prefix).
-   * @param string $entity_type
-   *   The entity type (e.g., 'media', 'node'). Defaults to 'media'.
-   * @param string|null $vocab_id
-   *   The vocabulary ID.
-   * @param \Drupal\Core\Form\FormStateInterface $form_state
-   *   The form state to extract entity context.
-   *
-   * @return array
-   *   Array of terms keyed by tid with name as value.
-   */
-  protected function getFilteredTermsForField($field_name, $entity_type, $vocab_id, FormStateInterface $form_state) {
-    try {
-      $form_object = $form_state->getFormObject();
-      if (!$form_object || !method_exists($form_object, 'getEntity')) {
-        return $this->getTermsForField($field_name, $entity_type, $vocab_id);
-      }
 
-      $entity = $form_object->getEntity();
-      if (!$entity) {
-        return $this->getTermsForField($field_name, $entity_type, $vocab_id);
-      }
 
-      // Only filter for media fields on node albums.
-      if ($entity_type === 'media' && $entity->getEntityTypeId() === 'node') {
-        // Load all terms first.
-        $all_terms = $this->getTermsForField($field_name, $entity_type, $vocab_id);
-
-        // Get medias linked to this album node.
-        $media_ids = $this->getMediasForAlbum($entity);
-
-        if (!empty($media_ids)) {
-          // Extract terms used in these medias for the field.
-          $used_terms = $this->getTermsUsedInMedias($media_ids, $field_name, $vocab_id);
-
-          if (!empty($used_terms)) {
-            // Return only terms that are used in medias, plus "Non classé".
-            $filtered_terms = array_intersect_key($all_terms, $used_terms);
-            // Always include the pseudo-term "Non classé" if it exists.
-            if (isset($all_terms[0])) {
-              $filtered_terms[0] = $all_terms[0];
-            }
-            return $filtered_terms;
-          }
-        }
-      }
-
-      // Fallback: return all terms if not filtering.
-      return $this->getTermsForField($field_name, $entity_type, $vocab_id);
-    }
-    catch (\Exception $e) {
-      // Fallback to all terms on error.
-      return $this->getTermsForField($field_name, $entity_type, $vocab_id);
-    }
-  }
-
-  /**
-   * Get media IDs linked to an album node.
-   *
-   * @param object $node
-   *   The album node entity.
-   *
-   * @return array
-   *   Array of media IDs.
-   */
-  protected function getMediasForAlbum($node) {
-    $media_ids = [];
-
-    try {
-      // Look for media reference fields on the node.
-      if (method_exists($node, 'getFields')) {
-        $fields = $node->getFields();
-        foreach ($fields as $field) {
-          $field_def = $field->getFieldDefinition();
-          if (($field_def->getType() === 'entity_reference' || $field_def->getType() === 'media_album_media_reference') &&
-            $field_def->getSetting('target_type') === 'media') {
-
-            $values = $field->getValue();
-            foreach ($values as $item) {
-              if (!empty($item['target_id'])) {
-                $media_ids[] = $item['target_id'];
-              }
-            }
-          }
-        }
-      }
-    }
-    catch (\Exception $e) {
-      // Silently fail and return empty.
-    }
-
-    return $media_ids;
-  }
-
-  /**
-   * Get terms used in medias for a given field.
-   *
-   * @param array $media_ids
-   *   Array of media IDs.
-   * @param string $field_name
-   *   The field name to check.
-   * @param string|null $vocab_id
-   *   The vocabulary ID (for validation).
-   *
-   * @return array
-   *   Array keyed by term ID with TRUE as value.
-   */
-  protected function getTermsUsedInMedias(array $media_ids, $field_name, $vocab_id) {
-    $used_terms = [];
-
-    try {
-      $storage = \Drupal::entityTypeManager()->getStorage('media');
-      $medias = $storage->loadMultiple($media_ids);
-
-      foreach ($medias as $media) {
-        if (method_exists($media, 'hasField') && $media->hasField($field_name)) {
-          $field_values = $media->get($field_name)->getValue();
-          foreach ($field_values as $item) {
-            if (!empty($item['target_id'])) {
-              $tid = $item['target_id'];
-              // Validate term belongs to the vocabulary if vocab_id provided.
-              if ($vocab_id) {
-                $term = \Drupal::entityTypeManager()
-                  ->getStorage('taxonomy_term')
-                  ->load($tid);
-                if ($term && $term->bundle() === $vocab_id) {
-                  $used_terms[$tid] = TRUE;
-                }
-              }
-              else {
-                $used_terms[$tid] = TRUE;
-              }
-            }
-          }
-        }
-      }
-    }
-    catch (\Exception $e) {
-      // Silently fail and return empty.
-    }
-
-    return $used_terms;
-  }
-
-  /**
-   * Get taxonomy terms for a field reference.
-   *
-   * Simple version: uses DirectoryService to load terms from vocabulary.
-   *
-   * @param string $field_name
-   *   The field name (without entity type prefix).
-   * @param string $entity_type
-   *   The entity type (e.g., 'media', 'node'). Defaults to 'media'.
-   * @param string|null $vocab_id
-   *   The vocabulary ID. If provided, only terms from this vocab are loaded.
-   *
-   * @return array
-   *   Array of terms keyed by tid with name as value, or empty array.
-   */
-  protected function getTermsForField($field_name, $entity_type = 'media', $vocab_id = NULL) {
-    try {
-      if (!$vocab_id) {
-        return [];
-      }
-
-      // Use DirectoryService to load terms properly.
-      $tree_data = $this->directoryService->getDirectoryTreeData($vocab_id);
-
-      // Convert tree structure to flat options array.
-      $options = [];
-      $this->flattenTreeToOptions($tree_data, $options);
-
-      // Add pseudo-term for unclassified/ungrouped items (termid = 0).
-      // Position it at the end by default with a higher weight.
-      $options[0] = $this->t('Non classé');
-
-      return $options;
-    }
-    catch (\Exception $e) {
-      \Drupal::logger('media_album_av_common')->warning(
-        'Error getting terms for field @field on @type: @message',
-        [
-          '@field' => $field_name,
-          '@type' => $entity_type,
-          '@message' => $e->getMessage(),
-        ]
-          );
-      return [];
-    }
-  }
-
-  /**
-   * Helper to flatten jstree data to options array.
-   *
-   * @param array $tree_data
-   *   Tree data from DirectoryService.
-   * @param array $options
-   *   Options array to populate (by reference).
-   * @param int $depth
-   *   Current depth for indentation.
-   */
-  protected function flattenTreeToOptions(array $tree_data, array &$options, $depth = 0) {
-    $prefix = str_repeat('-- ', $depth);
-
-    foreach ($tree_data as $node) {
-      $options[$node['id']] = $prefix . $node['text'];
-
-      if (!empty($node['children'])) {
-        $this->flattenTreeToOptions($node['children'], $options, $depth + 1);
-      }
-    }
-  }
-
-  /**
-   * Get the vocabulary ID for a field based on entity context.
-   *
-   * @param string $field_name
-   *   The field name (without entity type prefix).
-   * @param string $entity_type
-   *   The entity type (e.g., 'media', 'node').
-   * @param \Drupal\Core\Form\FormStateInterface $form_state
-   *   The form state to extract entity context.
-   *
-   * @return string|null
-   *   The vocabulary ID, or NULL if not determined.
-   */
-  protected function getVocabularyForField($field_name, $entity_type, FormStateInterface $form_state) {
-    try {
-      $entity = $form_state->getFormObject()->getEntity();
-
-      if ($entity_type === 'node' && $entity->getEntityTypeId() === 'node') {
-        // For node fields, get vocabulary from the node field config.
-        $field_manager = \Drupal::service('entity_field.manager');
-        $fields = $field_manager->getFieldDefinitions('node', $entity->bundle());
-
-        if (isset($fields[$field_name])) {
-          $settings = $fields[$field_name]->getSettings();
-          if (isset($settings['target_type']) && $settings['target_type'] === 'taxonomy_term') {
-            $target_bundles = $settings['handler_settings']['target_bundles'] ?? NULL;
-            if (!empty($target_bundles) && is_array($target_bundles)) {
-              return reset($target_bundles);
-            }
-          }
-        }
-      }
-      elseif ($entity_type === 'media') {
-        // For media fields, get vocabulary directly from media_type field config.
-        // The field is attached to the media type itself, not through node reference.
-        if ($entity->getEntityTypeId() === 'node') {
-          $field_manager = \Drupal::service('entity_field.manager');
-          $node_fields = $field_manager->getFieldDefinitions('node', $entity->bundle());
-
-          // Look for media reference field (e.g., field_media_album_av_media).
-          foreach ($node_fields as $fname => $fdef) {
-            if (($fdef->getType() === 'entity_reference' || $fdef->getType() === 'media_album_media_reference') && $fdef->getSetting('target_type') === 'media') {
-              $handler_settings = $fdef->getSetting('handler_settings');
-              $media_types = $handler_settings['target_bundles'] ?? [];
-
-              if (!empty($media_types)) {
-                // Loop through all media types to find the field with its taxonomy.
-                // use the first matching one.
-                foreach ($media_types as $media_type) {
-                  $media_fields = $field_manager->getFieldDefinitions('media', $media_type);
-
-                  if (isset($media_fields[$field_name])) {
-                    $settings = $media_fields[$field_name]->getSettings();
-                    if (isset($settings['target_type']) && $settings['target_type'] === 'taxonomy_term') {
-                      $target_bundles = $settings['handler_settings']['target_bundles'] ?? NULL;
-                      if (!empty($target_bundles) && is_array($target_bundles)) {
-                        return reset($target_bundles);
-                      }
-                    }
-                  }
-                }
-              }
-              break;
-            }
-          }
-        }
-      }
-    }
-    catch (\Exception $e) {
-      \Drupal::logger('media_album_av_common')->debug(
-        'Could not determine vocabulary for field @field: @message',
-        [
-          '@field' => $field_name,
-          '@message' => $e->getMessage(),
-        ]
-          );
-    }
-
-    return NULL;
-  }
-
-  /**
-   * Custom validation for grouping field values.
-   *
-   * Allows JSON string values for the grouping configuration.
-   *
-   * @param array $element
-   *   The form element.
-   * @param \Drupal\Core\Form\FormStateInterface $form_state
-   *   The form state.
-   */
-  public static function validateGroupingFieldset(array $element, FormStateInterface $form_state) {
-    // This validation is intentionally empty to allow custom JSON values
-    // The actual data transformation happens in massageFormValues().
-    // This prevents the default field validation from rejecting our JSON values.
-  }
 
 }

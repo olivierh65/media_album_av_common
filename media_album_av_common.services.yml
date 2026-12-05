@@ -74,3 +74,25 @@ services:
     arguments:
       - '@entity_type.manager'
       - '@logger.factory'
+
+  media_album_av_common.taxonomy_hierarchy_provider:
+    class: Drupal\media_album_av_common\Service\TaxonomyHierarchyProvider
+    arguments:
+      - '@config.factory'
+      - '@entity_type.manager'
+      - '@entity_field.manager'
+      - '@media_album_av_common.grouping_fields'
+    public: true
+
+  media_album_av_common.taxonomy_hierarchy_saver:
+    class: Drupal\media_album_av_common\Service\TaxonomyHierarchySaver
+    arguments:
+      - '@media_album_av_common.taxonomy_hierarchy_provider'
+    public: true
+
+  media_album_av_common.album_logger:
+    class: Drupal\media_album_av_common\Service\AlbumLogger
+    arguments:
+      - '@config.factory'
+      - '@logger.factory'
+    public: true

@@ -78,6 +78,17 @@ media_album_av_common.grouping_fields_settings:
     _permission: 'administer site configuration'
   parent: 'system.admin_config_media'
 
+media_album_av_common.hierarchy_terms:
+  path: '/media-album-av-common/hierarchy-terms/{node}/{prefixed_field}'
+  defaults:
+    _controller: '\Drupal\media_album_av_common\Controller\HierarchyTermsController::getTerms'
+  requirements:
+    _permission: 'access content'
+    node: \d+
+  options:
+    no_cache: TRUE
+  methods: [GET]
+
 media_album_av_common.action_form:
   path: '/media-album-av-common/action/open-modal/{action_id}/{album_grp}'
   defaults:

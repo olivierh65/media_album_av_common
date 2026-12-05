@@ -70,6 +70,18 @@ class MediaSaver {
   protected $logger;
 
   /**
+   * When TRUE, source-reading media presave hooks are skipped.
+   *
+   * Used when a media entity is saved only to update a bookkeeping field
+   * (e.g. the "checked" flag). Without this, contrib hooks such as
+   * media_thumbnails and exif download the whole remote video again through
+   * the albumav:// stream wrapper.
+   *
+   * @var bool
+   */
+  public static bool $suppressSourceReadHooks = FALSE;
+
+  /**
    * Constructs a MediaSaver.
    */
   public function __construct(EntityTypeManagerInterface $entity_type_manager, FileSystemInterface $file_system, FileRepositoryInterface $file_repository, LoggerChannelFactoryInterface $logger_factory) {
@@ -77,6 +89,25 @@ class MediaSaver {
     $this->fileSystem = $file_system;
     $this->fileRepository = $file_repository;
     $this->logger = $logger_factory->get('media_album_av_common');
+  }
+
+  /**
+   * Journalise via AlbumLogger (niveau par module) si dispo, sinon logger.
+   */
+  protected function albumLog(string $level, string $message, array $context = []): void {
+    try {
+      if (\Drupal::hasService('media_album_av_common.album_logger')) {
+        \Drupal::service('media_album_av_common.album_logger')->log('media_album_av_common', $level, $message, $context);
+        return;
+      }
+    }
+    catch (\Throwable) {
+    }
+    try {
+      $this->logger->log($level, $message, $context);
+    }
+    catch (\Throwable) {
+    }
   }
 
   /**
@@ -197,7 +228,7 @@ class MediaSaver {
     $directory = $this->fileSystem->dirname($target_uri);
     $dir_copy = $directory;
     if (!$this->fileSystem->prepareDirectory($dir_copy, FileSystemInterface::CREATE_DIRECTORY | FileSystemInterface::MODIFY_PERMISSIONS)) {
-      $this->logger->error('Could not prepare directory @dir.', ['@dir' => $directory]);
+      $this->albumLog('error', 'Could not prepare directory @dir.', ['@dir' => $directory]);
       return NULL;
     }
     if ($existing) {
@@ -206,7 +237,7 @@ class MediaSaver {
         $this->fileSystem->copy($local_path, $target_uri, FileExists::Replace);
       }
       catch (\Exception $e) {
-        $this->logger->error('Could not overwrite @uri: @msg.', ['@uri' => $target_uri, '@msg' => $e->getMessage()]);
+        $this->albumLog('error', 'Could not overwrite @uri: @msg.', ['@uri' => $target_uri, '@msg' => $e->getMessage()]);
         return NULL;
       }
       return $existing;
@@ -215,7 +246,7 @@ class MediaSaver {
       $uri = $this->fileSystem->copy($local_path, $target_uri, FileExists::Rename);
     }
     catch (\Exception $e) {
-      $this->logger->error('Could not copy @src to @uri: @msg.', ['@src' => $local_path, '@uri' => $target_uri, '@msg' => $e->getMessage()]);
+      $this->albumLog('error', 'Could not copy @src to @uri: @msg.', ['@src' => $local_path, '@uri' => $target_uri, '@msg' => $e->getMessage()]);
       return NULL;
     }
     if (!$uri) {
@@ -234,7 +265,7 @@ class MediaSaver {
       $file->save();
     }
     catch (\Exception $e) {
-      $this->logger->error('Could not save file entity @uri: @msg.', ['@uri' => $uri, '@msg' => $e->getMessage()]);
+      $this->albumLog('error', 'Could not save file entity @uri: @msg.', ['@uri' => $uri, '@msg' => $e->getMessage()]);
       return NULL;
     }
     return $file;
@@ -271,7 +302,7 @@ class MediaSaver {
       );
     }
     catch (\Exception $e) {
-      $this->logger->error('Could not write data to @uri: @msg.', ['@uri' => $destination_uri, '@msg' => $e->getMessage()]);
+      $this->albumLog('error', 'Could not write data to @uri: @msg.', ['@uri' => $destination_uri, '@msg' => $e->getMessage()]);
       return NULL;
     }
     return $file ?: NULL;
@@ -325,9 +356,536 @@ class MediaSaver {
       }
     }
     catch (\Throwable $e) {
-      $this->logger->warning('EXIF rotation failed for @path: @msg.', ['@path' => $local_path, '@msg' => $e->getMessage()]);
+      $this->albumLog('warning', 'EXIF rotation failed for @path: @msg.', ['@path' => $local_path, '@msg' => $e->getMessage()]);
     }
     return 0;
+  }
+
+  /**
+   * Détecte si un fichier MP4/MOV a son atome moov en fin de fichier.
+   *
+   * Un moov en fin force le player à télécharger la fin du fichier avant
+   * de démarrer (Range vers les derniers Ko puis re-téléchargement) :
+   * c'est la cause principale des démarrages vidéo très lents.
+   *
+   * @param string $local_path
+   *   Chemin local du fichier.
+   *
+   * @return bool
+   *   TRUE si le moov est après le mdat (faststart manquant), FALSE si
+   *   déjà optimisé ou format non concerné.
+   */
+  public static function needsFaststart(string $local_path): bool {
+    if (!is_file($local_path) || !is_readable($local_path)) {
+      return FALSE;
+    }
+    $ext = strtolower(pathinfo($local_path, PATHINFO_EXTENSION));
+    if (!in_array($ext, ['mp4', 'm4v', 'mov'], TRUE)) {
+      return FALSE;
+    }
+    $fh = @fopen($local_path, 'rb');
+    if (!$fh) {
+      return FALSE;
+    }
+    try {
+      // Lit les 32 premiers octets : doit contenir 'ftyp'.
+      $head = fread($fh, 32);
+      if ($head === FALSE || strpos($head, 'ftyp') === FALSE) {
+        return FALSE;
+      }
+      // Scanne les boîtes de premier niveau (taille 4 octets + nom 4 octets)
+      // jusqu'à trouver moov ou mdat. Si mdat vient avant moov -> à corriger.
+      // On limite le scan aux 32 premiers Mo (moov en tête s'y trouve).
+      fseek($fh, 0);
+      $limit = 32 * 1024 * 1024;
+      $pos = 0;
+      while ($pos < $limit) {
+        $header = fread($fh, 8);
+        if ($header === FALSE || strlen($header) < 8) {
+          break;
+        }
+        $size = unpack('N', substr($header, 0, 4))[1];
+        $name = substr($header, 4, 4);
+        if ($name === 'moov') {
+          return FALSE;
+        }
+        if ($name === 'mdat') {
+          return TRUE;
+        }
+        if ($size < 8) {
+          break;
+        }
+        // Boîte de 64 bits (size == 1) : lit la taille étendue.
+        if ($size === 1) {
+          $ext_size = fread($fh, 8);
+          if ($ext_size === FALSE || strlen($ext_size) < 8) {
+            break;
+          }
+          $parts = unpack('N2', $ext_size);
+          $size = $parts[1] * 4294967296 + $parts[2];
+          $pos += 16;
+        }
+        else {
+          $pos += 8;
+        }
+        if ($size <= 8) {
+          break;
+        }
+        fseek($fh, $pos + $size - 8, SEEK_SET);
+        $pos += $size - 8;
+      }
+    }
+    finally {
+      fclose($fh);
+    }
+    return FALSE;
+  }
+
+  /**
+   * Applique le faststart (moov en tête) à une vidéo MP4/MOV locale.
+   *
+   * Remux sans ré-encodage (-c copy) : rapide, qualité inchangée. Si ffmpeg
+   * est indisponible ou échoue, le fichier est laissé tel quel.
+   *
+   * @param string $local_path
+   *   Chemin local (modifié en place en cas de succès).
+   *
+   * @return bool
+   *   TRUE si le fichier a été réécrit avec moov en tête.
+   */
+  public function applyFaststart(string $local_path): bool {
+    if (!self::needsFaststart($local_path)) {
+      return FALSE;
+    }
+    $ffmpeg = $this->resolveFfmpegBinary();
+    if ($ffmpeg === NULL) {
+      $this->albumLog('warning', 'Faststart ignoré pour @path : ffmpeg introuvable.', ['@path' => $local_path]);
+      return FALSE;
+    }
+    $tmp = $local_path . '.faststart.mp4';
+    @unlink($tmp);
+    $cmd = escapeshellarg($ffmpeg)
+      . ' -y -hide_banner -loglevel error'
+      . ' -i ' . escapeshellarg($local_path)
+      . ' -c copy -movflags +faststart'
+      . ' ' . escapeshellarg($tmp)
+      . ' 2>&1';
+    exec($cmd, $output, $code);
+    if ($code !== 0 || !is_file($tmp) || filesize($tmp) === 0) {
+      $this->albumLog('warning', 'Faststart échoué pour @path : @msg.', ['@path' => $local_path, '@msg' => implode("\n", $output)]);
+      @unlink($tmp);
+      return FALSE;
+    }
+    // Remplace l'original seulement si le résultat est valide (moov en tête).
+    if (self::needsFaststart($tmp)) {
+      $this->albumLog('warning', 'Faststart sans effet pour @path (moov toujours en fin).', ['@path' => $local_path]);
+      @unlink($tmp);
+      return FALSE;
+    }
+    if (!@rename($tmp, $local_path)) {
+      @unlink($tmp);
+      return FALSE;
+    }
+    $this->albumLog('info', 'Faststart appliqué à @path.', ['@path' => $local_path]);
+    return TRUE;
+  }
+
+  /**
+   * Résout le binaire ffmpeg (config media_thumbnails_video ou PATH).
+   */
+  protected function resolveFfmpegBinary(): ?string {
+    try {
+      $config = \Drupal::config('media_thumbnails_video.settings');
+      $configured = $config->get('ffmpeg');
+      if ($configured && is_executable($configured)) {
+        return $configured;
+      }
+    }
+    catch (\Throwable) {
+    }
+    foreach (['/usr/sbin/ffmpeg', '/usr/bin/ffmpeg', 'ffmpeg'] as $candidate) {
+      if ($candidate === 'ffmpeg') {
+        exec('command -v ffmpeg 2>/dev/null', $out, $code);
+        if ($code === 0 && !empty($out[0])) {
+          return trim($out[0]);
+        }
+        continue;
+      }
+      if (is_executable($candidate)) {
+        return $candidate;
+      }
+    }
+    return NULL;
+  }
+
+  /**
+   * Codecs lisibles nativement par les navigateurs (sans ré-encodage).
+   */
+  const BROWSER_VIDEO_CODECS = ['h264', 'avc', 'hevc', 'h265', 'vp9', 'av1'];
+
+  /**
+   * Conteneurs lisibles nativement par les navigateurs.
+   */
+  const BROWSER_VIDEO_CONTAINERS = ['mp4', 'm4v', 'mov', 'webm'];
+
+  /**
+   * Analyse une vidéo locale (ffprobe) : codecs, faststart, lisibilité.
+   *
+   * @param string $local_path
+   *   Chemin local de la vidéo.
+   *
+   * @return array
+   *   ['probe' => bool, 'video_codec' => string, 'audio_codec' => string,
+   *   'container' => string, 'faststart' => bool, 'browser_readable' => bool,
+   *   'needs_remux' => bool, 'needs_transcode' => bool, 'error' => string].
+   */
+  public function probeVideo(string $local_path): array {
+    $result = [
+      'probe' => FALSE,
+      'video_codec' => '',
+      'audio_codec' => '',
+      'container' => strtolower(pathinfo($local_path, PATHINFO_EXTENSION)),
+      'faststart' => FALSE,
+      'browser_readable' => FALSE,
+      'needs_remux' => FALSE,
+      'needs_transcode' => FALSE,
+      'error' => '',
+    ];
+    if (!is_file($local_path) || !is_readable($local_path)) {
+      $result['error'] = 'Fichier illisible.';
+      return $result;
+    }
+    $ffprobe = $this->resolveFfprobeBinary();
+    if ($ffprobe === NULL) {
+      $result['error'] = 'ffprobe introuvable.';
+      return $result;
+    }
+    $cmd = escapeshellarg($ffprobe)
+      . ' -v error -show_entries stream=codec_name,codec_type'
+      . ' -show_entries format=format_name -of json'
+      . ' ' . escapeshellarg($local_path) . ' 2>&1';
+    exec($cmd, $output, $code);
+    if ($code !== 0) {
+      $result['error'] = 'ffprobe a échoué : ' . implode("\n", $output);
+      return $result;
+    }
+    $data = json_decode(implode("\n", $output), TRUE);
+    if (!is_array($data)) {
+      $result['error'] = 'Sortie ffprobe illisible.';
+      return $result;
+    }
+    foreach ($data['streams'] ?? [] as $stream) {
+      if (($stream['codec_type'] ?? '') === 'video' && $result['video_codec'] === '') {
+        $result['video_codec'] = strtolower($stream['codec_name'] ?? '');
+      }
+      if (($stream['codec_type'] ?? '') === 'audio' && $result['audio_codec'] === '') {
+        $result['audio_codec'] = strtolower($stream['codec_name'] ?? '');
+      }
+    }
+    $result['probe'] = TRUE;
+    $result['faststart'] = !self::needsFaststart($local_path);
+    $codec_ok = in_array($result['video_codec'], self::BROWSER_VIDEO_CODECS, TRUE);
+    $container_ok = in_array($result['container'], self::BROWSER_VIDEO_CONTAINERS, TRUE);
+    $result['browser_readable'] = $codec_ok && $container_ok;
+    $result['needs_remux'] = $result['browser_readable'] && !$result['faststart'];
+    $result['needs_transcode'] = !$result['browser_readable'];
+    return $result;
+  }
+
+  /**
+   * Ré-encode une vidéo locale en H.264/AAC MP4 faststart (lisible partout).
+   *
+   * Encodeur choisi automatiquement parmi ceux disponibles :
+   * libx264 (préféré) > libopenh264 > mpeg4 (fallback universel).
+   * -c:a aac (ou libfdk_aac si dispo), +faststart. Le fichier est remplacé
+   * en place en cas de succès.
+   *
+   * @param string $local_path
+   *   Chemin local (modifié en place en cas de succès).
+   *
+   * @return bool
+   *   TRUE si ré-encodé avec succès.
+   */
+  public function transcodeToBrowserMp4(string $local_path): bool {
+    $ffmpeg = $this->resolveFfmpegBinary();
+    if ($ffmpeg === NULL) {
+      $this->albumLog('warning', 'Transcodage ignoré pour @path : ffmpeg introuvable.', ['@path' => $local_path]);
+      return FALSE;
+    }
+    $video_encoder = $this->resolveVideoEncoder($ffmpeg);
+    if ($video_encoder === NULL) {
+      $this->albumLog('warning', 'Transcodage ignoré pour @path : aucun encodeur H.264/MPEG-4 disponible.', ['@path' => $local_path]);
+      return FALSE;
+    }
+    $audio_encoder = $this->resolveAudioEncoder($ffmpeg);
+    $tmp = $local_path . '.browser.mp4';
+    @unlink($tmp);
+    // Options vidéo selon l'encodeur (openh264 n'a pas preset/crf).
+    $video_opts = match ($video_encoder) {
+      'libx264' => '-c:v libx264 -preset veryfast -crf 23 -pix_fmt yuv420p',
+      'libopenh264' => '-c:v libopenh264 -pix_fmt yuv420p -b:v 8M',
+      default => '-c:v mpeg4 -q:v 3 -pix_fmt yuv420p',
+    };
+    $cmd = escapeshellarg($ffmpeg)
+      . ' -y -hide_banner -loglevel error'
+      . ' -i ' . escapeshellarg($local_path)
+      . ' ' . $video_opts
+      . ' -c:a ' . $audio_encoder . ' -b:a 128k -movflags +faststart'
+      . ' ' . escapeshellarg($tmp)
+      . ' 2>&1';
+    exec($cmd, $output, $code);
+    if ($code !== 0 || !is_file($tmp) || filesize($tmp) === 0) {
+      $this->albumLog('warning', 'Transcodage échoué pour @path (@enc) : @msg.', ['@path' => $local_path, '@enc' => $video_encoder, '@msg' => implode("\n", $output)]);
+      @unlink($tmp);
+      return FALSE;
+    }
+    if (!@rename($tmp, $local_path)) {
+      @unlink($tmp);
+      return FALSE;
+    }
+    $this->albumLog('info', 'Vidéo transcodée (@enc/AAC faststart) : @path.', ['@enc' => $video_encoder, '@path' => $local_path]);
+    return TRUE;
+  }
+
+  /**
+   * Choisit le meilleur encodeur vidéo dispo : libx264 > libopenh264 > mpeg4.
+   *
+   * L'ordre peut être contraint par la config media_album_av.settings
+   * (video_encoder : auto | libx264 | libopenh264 | mpeg4) pour s'adapter
+   * aux builds ffmpeg de chaque environnement.
+   */
+  protected function resolveVideoEncoder(string $ffmpeg): ?string {
+    $preferred = 'auto';
+    try {
+      $preferred = (string) (\Drupal::config('media_album_av.settings')->get('video_encoder') ?? 'auto');
+    }
+    catch (\Throwable) {
+    }
+    exec(escapeshellarg($ffmpeg) . ' -hide_banner -encoders 2>/dev/null | grep -oE "libx264|libopenh264| mpeg4 " | tr -d " "', $out);
+    $available = implode(',', $out ?? []);
+    $has = fn($enc) => str_contains($available, $enc);
+    if (in_array($preferred, ['libx264', 'libopenh264', 'mpeg4'], TRUE)) {
+      return $has($preferred) ? $preferred : NULL;
+    }
+    foreach (['libx264', 'libopenh264', 'mpeg4'] as $enc) {
+      if ($has($enc)) {
+        return $enc;
+      }
+    }
+    return NULL;
+  }
+
+  /**
+   * Choisit le meilleur encodeur audio dispo : aac natif > libfdk_aac.
+   */
+  protected function resolveAudioEncoder(string $ffmpeg): string {
+    exec(escapeshellarg($ffmpeg) . ' -hide_banner -encoders 2>/dev/null | grep -oE "libfdk_aac| aac " | tr -d " "', $out);
+    $available = implode(',', $out ?? []);
+    return str_contains($available, 'libfdk_aac') ? 'libfdk_aac' : 'aac';
+  }
+
+  /**
+   * Résout le binaire ffprobe (config media_thumbnails_video ou PATH).
+   */
+  protected function resolveFfprobeBinary(): ?string {
+    try {
+      $config = \Drupal::config('media_thumbnails_video.settings');
+      $configured = $config->get('ffprobe');
+      if ($configured && is_executable($configured)) {
+        return $configured;
+      }
+    }
+    catch (\Throwable) {
+    }
+    foreach (['/usr/sbin/ffprobe', '/usr/bin/ffprobe', 'ffprobe'] as $candidate) {
+      if ($candidate === 'ffprobe') {
+        exec('command -v ffprobe 2>/dev/null', $out, $code);
+        if ($code === 0 && !empty($out[0])) {
+          return trim($out[0]);
+        }
+        continue;
+      }
+      if (is_executable($candidate)) {
+        return $candidate;
+      }
+    }
+    return NULL;
+  }
+
+  /**
+   * Marque un média vidéo comme vérifié (flag field_media_album_av_video_check).
+   *
+   * @param int $mid
+   *   ID du média.
+   */
+  public function markVideoChecked(int $mid): void {
+    try {
+      $media = $this->entityTypeManager->getStorage('media')->load($mid);
+      if (!$media || !$media->hasField('field_media_album_av_video_check')) {
+        return;
+      }
+      // Nothing to do when the media is already flagged: saving it would
+      // trigger the media_thumbnails and exif presave hooks, which both
+      // download the entire remote video again.
+      if ((int) $media->get('field_media_album_av_video_check')->value === 1) {
+        return;
+      }
+      $media->set('field_media_album_av_video_check', 1);
+      // Suppress the source-reading presave hooks for this bookkeeping save.
+      self::$suppressSourceReadHooks = TRUE;
+      try {
+        $media->save();
+      }
+      finally {
+        self::$suppressSourceReadHooks = FALSE;
+      }
+    }
+    catch (\Throwable) {
+    }
+  }
+
+  /**
+   * Stream un échantillon (max $max_bytes) d'un fichier vers un fichier local.
+   *
+   * Pour albumav:// : UNE seule requête S3 GetObject avec Range explicite,
+   * écrite par chunks (pas de chargement complet en mémoire). Pour les
+   * autres schemes : copie streamée avec limite stricte. Le process batch
+   * ne bloque plus sur le téléchargement complet et la mémoire reste stable.
+   *
+   * @return int|false
+   *   Nombre d'octets écrits, ou FALSE en cas d'échec.
+   */
+  public static function streamSample(string $uri, string $dest_path, int $max_bytes): int|false {
+    if (\Drupal::service('stream_wrapper_manager')->getScheme($uri) === 'albumav') {
+      try {
+        $files = \Drupal::entityTypeManager()->getStorage('file')->loadByProperties(['uri' => $uri]);
+        $file = $files ? reset($files) : NULL;
+        if ($file) {
+          $gen = \Drupal::service('media_album_s3.presigned_url_generator');
+          $data = $gen->readRange($uri, 0, $max_bytes - 1);
+          if ($data !== FALSE && $data !== '') {
+            // Écriture par chunks (pas de pic mémoire même à 8 Mo).
+            $fh = @fopen($dest_path, 'wb');
+            if (!$fh) {
+              return FALSE;
+            }
+            $written = 0;
+            $offset = 0;
+            $len = strlen($data);
+            try {
+              while ($offset < $len) {
+                $n = fwrite($fh, substr($data, $offset, 1048576));
+                if ($n === FALSE) {
+                  break;
+                }
+                $written += $n;
+                $offset += $n;
+              }
+            }
+            finally {
+              fclose($fh);
+            }
+            unset($data);
+            return $written > 0 ? $written : FALSE;
+          }
+        }
+      }
+      catch (\Throwable) {
+      }
+      return FALSE;
+    }
+    // Autres schemes : copie streamée avec limite stricte.
+    try {
+      $in = @fopen($uri, 'rb');
+    }
+    catch (\Throwable) {
+      return FALSE;
+    }
+    if (!$in) {
+      return FALSE;
+    }
+    $out = @fopen($dest_path, 'wb');
+    if (!$out) {
+      fclose($in);
+      return FALSE;
+    }
+    $remaining = $max_bytes;
+    $written = 0;
+    try {
+      while ($remaining > 0 && !feof($in)) {
+        $chunk = fread($in, (int) min(1048576, $remaining));
+        if ($chunk === FALSE || $chunk === '') {
+          break;
+        }
+        if (fwrite($out, $chunk) === FALSE) {
+          break;
+        }
+        $written += strlen($chunk);
+        $remaining -= strlen($chunk);
+      }
+    }
+    finally {
+      fclose($in);
+      fclose($out);
+    }
+    return $written > 0 ? $written : FALSE;
+  }
+
+  /**
+   * Lit au plus $max_bytes au début d'un fichier (tous schemes, homogène).
+   *
+   * Utilise les streams PHP (fopen/fread/fseek) quel que soit le scheme :
+   * c'est le stream wrapper (ex. ChunkedReader S3 via le proxy) qui gère
+   * le Range côté stockage. L'appelant ne fait que limiter sa lecture à
+   * $max_bytes — traitement homogène public://, private://, albumav://.
+   *
+   * @return string|false
+   *   Les données lues, ou FALSE en cas d'échec.
+   */
+  public static function readSample(string $uri, int $max_bytes): string|false {
+    // Pour albumav://, UNIQUEMENT readRange() (Range S3 strict, UNE seule
+    // requête). Pas de fallback fopen() : le wrapper s3fs ouvre un range de
+    // 128 Mo et télécharge le fichier entier même pour 8 Mo demandés.
+    // Mieux vaut FALSE (fichier "illisible", re-tenté au prochain rescan)
+    // qu'un téléchargement complet silencieux.
+    if (\Drupal::service('stream_wrapper_manager')->getScheme($uri) === 'albumav') {
+      try {
+        $files = \Drupal::entityTypeManager()->getStorage('file')->loadByProperties(['uri' => $uri]);
+        $file = $files ? reset($files) : NULL;
+        if ($file) {
+          $gen = \Drupal::service('media_album_s3.presigned_url_generator');
+          return $gen->readRange($uri, 0, $max_bytes - 1);
+        }
+      }
+      catch (\Throwable) {
+      }
+      return FALSE;
+    }
+    try {
+      $fh = @fopen($uri, 'rb');
+    }
+    catch (\Throwable) {
+      return FALSE;
+    }
+    if (!$fh) {
+      return FALSE;
+    }
+    $data = '';
+    $remaining = $max_bytes;
+    try {
+      while ($remaining > 0 && !feof($fh)) {
+        $chunk = fread($fh, min(1048576, $remaining));
+        if ($chunk === FALSE || $chunk === '') {
+          break;
+        }
+        $data .= $chunk;
+        $remaining -= strlen($chunk);
+      }
+    }
+    finally {
+      fclose($fh);
+    }
+    return $data;
   }
 
   /**
@@ -377,9 +935,112 @@ class MediaSaver {
       return is_file($thumbnail_path) ? $thumbnail_path : NULL;
     }
     catch (\Throwable $e) {
-      $this->logger->warning('Video thumbnail failed for @path: @msg.', ['@path' => $local_video_path, '@msg' => $e->getMessage()]);
+      $this->albumLog('warning', 'Video thumbnail failed for @path: @msg.', ['@path' => $local_video_path, '@msg' => $e->getMessage()]);
     }
     return NULL;
+  }
+
+  /**
+   * Régénère la vignette d'un média vidéo depuis un fichier LOCAL.
+   *
+   * Utilisé après remux/transcode : le fichier corrigé est déjà en local
+   * ($tmp du batch), donc 0 lecture S3 supplémentaire — contrairement au
+   * hook media_thumbnails qui re-téléchargerait la vidéo entière via le
+   * wrapper. Ne fait rien si la vignette est déjà réelle.
+   *
+   * @param int $mid
+   *   ID du média.
+   * @param string $local_video_path
+   *   Chemin local de la vidéo (déjà téléchargée/traitée).
+   *
+   * @return bool
+   *   TRUE si une nouvelle vignette a été posée.
+   */
+  public function refreshVideoThumbnailFromLocal(int $mid, string $local_video_path): bool {
+    try {
+      $media = $this->entityTypeManager->getStorage('media')->load($mid);
+      if (!$media || !$media->hasField('thumbnail')) {
+        return FALSE;
+      }
+      // Vignette déjà réelle : rien à faire.
+      if (!$media->get('thumbnail')->isEmpty()) {
+        try {
+          $thumb = $media->get('thumbnail')->entity;
+          $uri = $thumb ? $thumb->getFileUri() : NULL;
+          $generic_dir = \Drupal::config('media.settings')->get('icon_base_uri');
+          if ($uri && (!$generic_dir || !str_starts_with($uri, (string) $generic_dir))) {
+            return FALSE;
+          }
+        }
+        catch (\Throwable) {
+        }
+      }
+      $thumb_local = $this->buildVideoThumbnail($local_video_path);
+      if ($thumb_local === NULL) {
+        return FALSE;
+      }
+      try {
+        $source_uri = NULL;
+        try {
+          $source_field = $media->getSource()->getConfiguration()['source_field'] ?? '';
+          if ($source_field !== '' && $media->hasField($source_field)) {
+            $src = $media->get($source_field)->entity;
+            $source_uri = $src ? $src->getFileUri() : NULL;
+          }
+        }
+        catch (\Throwable) {
+        }
+        $dest_uri = $source_uri && \Drupal::hasService('media_album_s3.thumbnail_storage')
+          ? \Drupal::service('media_album_s3.thumbnail_storage')->getVideoThumbnailUri($source_uri)
+          : 'private://albumav_thumbnails/video/' . $mid . '-' . substr(hash('sha256', $local_video_path), 0, 8) . '.png';
+        $dir = $this->fileSystem->dirname($dest_uri);
+        // prepareDirectory() du wrapper s3fs exige un passage par référence
+        // et échoue sur certains sous-chemins : mkdir natif pour les
+        // schemes locaux (private://, public://, temporary://).
+        $scheme = \Drupal::service('stream_wrapper_manager')->getScheme($dest_uri);
+        if (in_array($scheme, ['private', 'public', 'temporary'], TRUE)) {
+          $real = $this->fileSystem->realpath($dir);
+          if ($real === FALSE) {
+            // realpath échoue si le dossier n'existe pas : on le construit
+            // à partir du realpath du scheme.
+            $base = rtrim((string) $this->fileSystem->realpath($scheme . '://'), '/');
+            $target = (string) \Drupal\Core\StreamWrapper\StreamWrapperManager::getTarget($dir);
+            $real = $base !== '' ? $base . '/' . ltrim($target, '/') : FALSE;
+            if ($real !== FALSE && !is_dir($real) && !@mkdir($real, 0775, TRUE) && !is_dir($real)) {
+              return FALSE;
+            }
+          }
+        }
+        else {
+          $dir_copy = $dir;
+          if (!$this->fileSystem->prepareDirectory($dir_copy, FileSystemInterface::CREATE_DIRECTORY | FileSystemInterface::MODIFY_PERMISSIONS)) {
+            return FALSE;
+          }
+        }
+        $thumb_file = $this->saveFile($thumb_local, $dest_uri, TRUE);
+        @unlink($thumb_local);
+        if (!$thumb_file) {
+          return FALSE;
+        }
+        $media->set('thumbnail', ['target_id' => (int) $thumb_file->id()]);
+        // Save comptable : pas de re-téléchargement via les hooks contrib.
+        self::$suppressSourceReadHooks = TRUE;
+        try {
+          $media->save();
+        }
+        finally {
+          self::$suppressSourceReadHooks = FALSE;
+        }
+        return TRUE;
+      }
+      catch (\Throwable) {
+        @unlink($thumb_local);
+        return FALSE;
+      }
+    }
+    catch (\Throwable) {
+      return FALSE;
+    }
   }
 
   /**
@@ -419,7 +1080,7 @@ class MediaSaver {
         $media->set($field_name, $field_values);
       }
       catch (\Throwable $e) {
-        $this->logger->warning('Could not set field @field on media @name: @msg.', ['@field' => $field_name, '@name' => $name, '@msg' => $e->getMessage()]);
+        $this->albumLog('warning', 'Could not set field @field on media @name: @msg.', ['@field' => $field_name, '@name' => $name, '@msg' => $e->getMessage()]);
       }
     }
     if ($thumbnail_fid !== NULL && $media->hasField('thumbnail')) {
@@ -429,7 +1090,7 @@ class MediaSaver {
       $media->save();
     }
     catch (\Exception $e) {
-      $this->logger->error('Could not save media @name: @msg.', ['@name' => $name, '@msg' => $e->getMessage()]);
+      $this->albumLog('error', 'Could not save media @name: @msg.', ['@name' => $name, '@msg' => $e->getMessage()]);
       return NULL;
     }
     return $media;
@@ -474,7 +1135,7 @@ class MediaSaver {
       $source_field = $this->resolveSourceField($bundle) ?? '';
     }
     if ($source_field === '') {
-      $this->logger->error('Could not resolve source field for bundle @bundle.', ['@bundle' => $bundle]);
+      $this->albumLog('error', 'Could not resolve source field for bundle @bundle.', ['@bundle' => $bundle]);
       return $result;
     }
 
@@ -494,6 +1155,10 @@ class MediaSaver {
     // place: EXIF rotation rewrites $local_path, media_thumbnails sets a
     // thumbnail fid on the temp media.
     $hook_thumbnail_fid = $this->runContribHooksOnStaging($local_path, $bundle, $name, $status, $source_field, $fields);
+
+    // 0b. Faststart MP4/MOV : moov en tête (remux -c copy, sans ré-encodage)
+    // pour un démarrage de lecture immédiat. Avant la copie vers la cible.
+    $this->applyFaststart($local_path);
 
     // 1. File entity for the (possibly rotated) staging file.
     $file = $this->saveFile($local_path, $target_uri, $replace);
@@ -599,7 +1264,7 @@ class MediaSaver {
         $module_handler->invoke('exif_orientation', 'file_presave', [$temp_file]);
       }
       catch (\Throwable $e) {
-        $this->logger->warning('EXIF hook failed on staging file @path: @msg.', ['@path' => $local_path, '@msg' => $e->getMessage()]);
+        $this->albumLog('warning', 'EXIF hook failed on staging file @path: @msg.', ['@path' => $local_path, '@msg' => $e->getMessage()]);
       }
     }
 
@@ -637,7 +1302,7 @@ class MediaSaver {
         $module_handler->invoke('media_thumbnails', 'media_presave', [$temp_media]);
       }
       catch (\Throwable $e) {
-        $this->logger->warning('Thumbnail hook failed on staging file @path: @msg.', ['@path' => $local_path, '@msg' => $e->getMessage()]);
+        $this->albumLog('warning', 'Thumbnail hook failed on staging file @path: @msg.', ['@path' => $local_path, '@msg' => $e->getMessage()]);
       }
     }
 
@@ -651,7 +1316,7 @@ class MediaSaver {
         $exif_content->getDataFromFileUri($local_path);
       }
       catch (\Throwable $e) {
-        $this->logger->warning('EXIF metadata read failed on staging file @path: @msg.', ['@path' => $local_path, '@msg' => $e->getMessage()]);
+        $this->albumLog('warning', 'EXIF metadata read failed on staging file @path: @msg.', ['@path' => $local_path, '@msg' => $e->getMessage()]);
       }
     }
 

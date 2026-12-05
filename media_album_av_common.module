@@ -5,6 +5,148 @@
  * Primary module hooks for Media Album AV - Common module.
  */
 
+use Drupal\Core\Entity\EntityInterface;
+use Drupal\media\MediaInterface;
+use Drupal\media_album_av_common\Service\MediaSaver;
+
+/**
+ * Implements hook_module_implements_alter().
+ *
+ * Replaces the media_thumbnails and exif presave hooks with local wrappers
+ * that can be disabled while saving a media entity only to update a
+ * bookkeeping field. Without this, both contrib hooks download the whole
+ * remote video from S3 (through the albumav:// stream wrapper) on every save.
+ */
+function media_album_av_common_module_implements_alter(array &$implementations, string $hook): void {
+  $replace = [
+    'media_presave' => 'media_thumbnails',
+    'entity_presave' => 'exif',
+  ];
+  if (!isset($replace[$hook], $implementations[$replace[$hook]])) {
+    return;
+  }
+  // Move our wrapper to the position of the replaced contrib hook so the
+  // relative order of the remaining implementations is preserved.
+  $new = [];
+  foreach ($implementations as $module => $group) {
+    if ($module === $replace[$hook]) {
+      $new['media_album_av_common'] = $implementations['media_album_av_common'] ?? FALSE;
+      continue;
+    }
+    if ($module === 'media_album_av_common') {
+      continue;
+    }
+    $new[$module] = $group;
+  }
+  $implementations = $new;
+}
+
+/**
+ * Compare la source du média avec sa version d'origine.
+ *
+ * @return array{changed: bool, source_field: string|null, new_fid: int}
+ *   changed = TRUE si le fichier source a changé (ou média nouveau).
+ */
+function media_album_av_common_source_changed(MediaInterface $entity): array {
+  $source_field = '';
+  $new_fid = 0;
+  try {
+    $source_field = $entity->getSource()->getConfiguration()['source_field'] ?? '';
+    if ($source_field !== '' && $entity->hasField($source_field)) {
+      $new_fid = (int) ($entity->get($source_field)->target_id ?? 0);
+    }
+  }
+  catch (\Throwable) {
+  }
+  // Nouveau média : la vignette/EXIF doivent être générés.
+  if ($entity->isNew() || !isset($entity->original) || !($entity->original instanceof MediaInterface)) {
+    return ['changed' => TRUE, 'source_field' => $source_field ?: NULL, 'new_fid' => $new_fid];
+  }
+  $orig_fid = 0;
+  try {
+    if ($source_field !== '' && $entity->original->hasField($source_field)) {
+      $orig_fid = (int) ($entity->original->get($source_field)->target_id ?? 0);
+    }
+  }
+  catch (\Throwable) {
+  }
+  return ['changed' => $orig_fid !== $new_fid, 'source_field' => $source_field ?: NULL, 'new_fid' => $new_fid];
+}
+
+/**
+ * Vérifie que la vignette du média est réelle (pas l'icône générique).
+ */
+function media_album_av_common_has_real_thumbnail(MediaInterface $entity): bool {
+  try {
+    if (!$entity->hasField('thumbnail') || $entity->get('thumbnail')->isEmpty()) {
+      return FALSE;
+    }
+    $thumb = $entity->get('thumbnail')->entity;
+    if (!$thumb) {
+      return FALSE;
+    }
+    $uri = $thumb->getFileUri();
+    $generic_dir = \Drupal::config('media.settings')->get('icon_base_uri');
+    if ($generic_dir && $uri && str_starts_with($uri, (string) $generic_dir)) {
+      return FALSE;
+    }
+    return TRUE;
+  }
+  catch (\Throwable) {
+    return FALSE;
+  }
+}
+
+/**
+ * Implements hook_media_presave().
+ */
+function media_album_av_common_media_presave(MediaInterface $entity): void {
+  if (MediaSaver::$suppressSourceReadHooks) {
+    return;
+  }
+  if (!\Drupal::moduleHandler()->moduleExists('media_thumbnails') || !function_exists('media_thumbnails_media_presave')) {
+    return;
+  }
+  // Source inchangée + vignette réelle : régénérer re-téléchargerait la
+  // vidéo entière pour rien (prepareVideoFile fait un full-copy S3).
+  if (!$entity->isNew()) {
+    $state = media_album_av_common_source_changed($entity);
+    if (!$state['changed'] && media_album_av_common_has_real_thumbnail($entity)) {
+      return;
+    }
+  }
+  media_thumbnails_media_presave($entity);
+}
+
+/**
+ * Implements hook_entity_presave().
+ */
+function media_album_av_common_entity_presave(EntityInterface $entity): void {
+  if (MediaSaver::$suppressSourceReadHooks && $entity instanceof MediaInterface) {
+    return;
+  }
+  if (!\Drupal::moduleHandler()->moduleExists('exif')) {
+    return;
+  }
+  if ($entity instanceof MediaInterface && !$entity->isNew()) {
+    // Garde anti-crash (bug contrib : File::load() peut retourner NULL) +
+    // skip si la source n'a pas changé (l'EXIF ne change pas non plus).
+    try {
+      $state = media_album_av_common_source_changed($entity);
+      if (!$state['changed']) {
+        return;
+      }
+      if ($state['new_fid'] <= 0 || !\Drupal\file\Entity\File::load($state['new_fid'])) {
+        return;
+      }
+    }
+    catch (\Throwable) {
+      return;
+    }
+  }
+  \Drupal::service(\Drupal\exif\Hook\ExifHooks::class)->entityPresave($entity);
+}
+
 /**
  * Implements hook_theme().
  */

@@ -396,10 +396,19 @@ class MediaSaver {
       // Scanne les boîtes de premier niveau (taille 4 octets + nom 4 octets)
       // jusqu'à trouver moov ou mdat. Si mdat vient avant moov -> à corriger.
       // On limite le scan aux 32 premiers Mo (moov en tête s'y trouve).
-      fseek($fh, 0);
+      //
+      // Attention : beaucoup de MP4 ont une petite boîte `free` (souvent
+      // taille 8) juste après `ftyp`. Elle ne doit PAS arrêter le scan : on
+      // l'a déjà « consommée » en lisant son en-tête de 8 octets, il suffit
+      // de passer à la boîte suivante. Sinon `needsFaststart()` conclut à
+      // tort « déjà optimisé » (moov/mdat jamais atteints), `applyFaststart()`
+      // ne fait rien et un fichier à remuxer reste éternellement anomalie.
       $limit = 32 * 1024 * 1024;
       $pos = 0;
       while ($pos < $limit) {
+        if (fseek($fh, $pos) !== 0) {
+          break;
+        }
         $header = fread($fh, 8);
         if ($header === FALSE || strlen($header) < 8) {
           break;
@@ -412,27 +421,25 @@ class MediaSaver {
         if ($name === 'mdat') {
           return TRUE;
         }
-        if ($size < 8) {
-          break;
-        }
-        // Boîte de 64 bits (size == 1) : lit la taille étendue.
+        $header_size = 8;
         if ($size === 1) {
+          // Boîte de 64 bits : la taille réelle suit l'en-tête.
           $ext_size = fread($fh, 8);
           if ($ext_size === FALSE || strlen($ext_size) < 8) {
             break;
           }
           $parts = unpack('N2', $ext_size);
           $size = $parts[1] * 4294967296 + $parts[2];
-          $pos += 16;
+          $header_size = 16;
         }
-        else {
-          $pos += 8;
-        }
-        if ($size <= 8) {
+        elseif ($size === 0) {
+          // Taille 0 : la boîte s'étend jusqu'à la fin du fichier.
           break;
         }
-        fseek($fh, $pos + $size - 8, SEEK_SET);
-        $pos += $size - 8;
+        if ($size < $header_size) {
+          break;
+        }
+        $pos += $size;
       }
     }
     finally {
@@ -732,6 +739,39 @@ class MediaSaver {
       }
       $media->set('field_media_album_av_video_check', 1);
       // Suppress the source-reading presave hooks for this bookkeeping save.
+      self::$suppressSourceReadHooks = TRUE;
+      try {
+        $media->save();
+      }
+      finally {
+        self::$suppressSourceReadHooks = FALSE;
+      }
+    }
+    catch (\Throwable) {
+    }
+  }
+
+  /**
+   * Marque un média vidéo comme NON vérifié (flag remis à 0).
+   *
+   * Utilisé quand le rescan constate qu'un fichier précédemment marqué
+   * conforme ne l'est plus (moov en fin, codec illisible, fichier
+   * remplacé/corrompu) : sans cela le média reste caché dans la liste des
+   * « Conformes » et n'est plus jamais sélectionnable pour correction.
+   *
+   * @param int $mid
+   *   ID du média.
+   */
+  public function markVideoUnchecked(int $mid): void {
+    try {
+      $media = $this->entityTypeManager->getStorage('media')->load($mid);
+      if (!$media || !$media->hasField('field_media_album_av_video_check')) {
+        return;
+      }
+      if ((int) $media->get('field_media_album_av_video_check')->value !== 1) {
+        return;
+      }
+      $media->set('field_media_album_av_video_check', 0);
       self::$suppressSourceReadHooks = TRUE;
       try {
         $media->save();

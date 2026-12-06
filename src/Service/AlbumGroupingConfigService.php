@@ -319,8 +319,8 @@ class AlbumGroupingConfigService {
   /**
    * Get the full image style configuration stored on an album node.
    *
-   * Reads the grouping config field JSON items and returns the value of the
-   * first item that contains an 'image_style' key.
+   * Reads the dedicated field_mav_image_style field first, then falls back
+   * to the legacy grouping config field JSON items.
    *
    * @param \Drupal\node\NodeInterface $album_node
    *   The album node.
@@ -333,17 +333,22 @@ class AlbumGroupingConfigService {
    *   The image style ID, or empty string when unset.
    */
   public function getNodeImageStyleConfig(NodeInterface $album_node, bool $fallback_to_default = TRUE): string {
+    if ($album_node->hasField('field_mav_image_style') && !$album_node->get('field_mav_image_style')->isEmpty()) {
+      $value = (string) $album_node->get('field_mav_image_style')->value;
+      if ($value !== '' && ImageStyle::load($value)) {
+        return $value;
+      }
+    }
+
     $config = \Drupal::config('media_album_av.settings');
     $grouping_field = $config->get('grouping_config_field') ?? 'field_media_album_av_grouping';
 
-    if (!$album_node->hasField($grouping_field)) {
-      return '';
-    }
-
-    foreach ($album_node->get($grouping_field) as $item) {
-      $data = json_decode($item->value ?? '', TRUE);
-      if (isset($data['image_style'])) {
-        return (string) $data['image_style'];
+    if ($album_node->hasField($grouping_field)) {
+      foreach ($album_node->get($grouping_field) as $item) {
+        $data = json_decode($item->value ?? '', TRUE);
+        if (isset($data['image_style']) && $data['image_style'] !== '' && ImageStyle::load($data['image_style'])) {
+          return (string) $data['image_style'];
+        }
       }
     }
 
@@ -357,8 +362,8 @@ class AlbumGroupingConfigService {
   /**
    * Get the thumbnail image style configuration stored on an album node.
    *
-   * Reads the grouping config field JSON items and returns the value of the
-   * first item that contains a 'thumbnail_style' key.
+   * Reads the dedicated field_mav_thumbnail_style field first, then falls
+   * back to the legacy grouping config field JSON items.
    *
    * @param \Drupal\node\NodeInterface $album_node
    *   The album node.
@@ -371,17 +376,22 @@ class AlbumGroupingConfigService {
    *   The image style ID, or empty string when unset.
    */
   public function getNodeThumbnailStyleConfig(NodeInterface $album_node, bool $fallback_to_default = TRUE): string {
+    if ($album_node->hasField('field_mav_thumbnail_style') && !$album_node->get('field_mav_thumbnail_style')->isEmpty()) {
+      $value = (string) $album_node->get('field_mav_thumbnail_style')->value;
+      if ($value !== '' && ImageStyle::load($value)) {
+        return $value;
+      }
+    }
+
     $config = \Drupal::config('media_album_av.settings');
     $grouping_field = $config->get('grouping_config_field') ?? 'field_media_album_av_grouping';
 
-    if (!$album_node->hasField($grouping_field)) {
-      return '';
-    }
-
-    foreach ($album_node->get($grouping_field) as $item) {
-      $data = json_decode($item->value ?? '', TRUE);
-      if (isset($data['thumbnail_style'])) {
-        return (string) $data['thumbnail_style'];
+    if ($album_node->hasField($grouping_field)) {
+      foreach ($album_node->get($grouping_field) as $item) {
+        $data = json_decode($item->value ?? '', TRUE);
+        if (isset($data['thumbnail_style']) && $data['thumbnail_style'] !== '' && ImageStyle::load($data['thumbnail_style'])) {
+          return (string) $data['thumbnail_style'];
+        }
       }
     }
 

@@ -324,11 +324,15 @@ class AlbumGroupingConfigService {
    *
    * @param \Drupal\node\NodeInterface $album_node
    *   The album node.
+   * @param bool $fallback_to_default
+   *   When TRUE (default), fall back to the 'media_album_av' style if the
+   *   album does not configure one. When FALSE, return an empty string so
+   *   callers can apply their own fallback (e.g. the view-level style).
    *
    * @return string
    *   The image style ID, or empty string when unset.
    */
-  public function getNodeImageStyleConfig(NodeInterface $album_node): string {
+  public function getNodeImageStyleConfig(NodeInterface $album_node, bool $fallback_to_default = TRUE): string {
     $config = \Drupal::config('media_album_av.settings');
     $grouping_field = $config->get('grouping_config_field') ?? 'field_media_album_av_grouping';
 
@@ -343,7 +347,7 @@ class AlbumGroupingConfigService {
       }
     }
 
-    if (ImageStyle::load('media_album_av')) {
+    if ($fallback_to_default && ImageStyle::load('media_album_av')) {
       return 'media_album_av';
     }
 
@@ -358,11 +362,15 @@ class AlbumGroupingConfigService {
    *
    * @param \Drupal\node\NodeInterface $album_node
    *   The album node.
+   * @param bool $fallback_to_default
+   *   When TRUE (default), fall back to the 'medium'/'thumbnail' style if the
+   *   album does not configure one. When FALSE, return an empty string so
+   *   callers can apply their own fallback (e.g. the view-level style).
    *
    * @return string
    *   The image style ID, or empty string when unset.
    */
-  public function getNodeThumbnailStyleConfig(NodeInterface $album_node): string {
+  public function getNodeThumbnailStyleConfig(NodeInterface $album_node, bool $fallback_to_default = TRUE): string {
     $config = \Drupal::config('media_album_av.settings');
     $grouping_field = $config->get('grouping_config_field') ?? 'field_media_album_av_grouping';
 
@@ -375,6 +383,10 @@ class AlbumGroupingConfigService {
       if (isset($data['thumbnail_style'])) {
         return (string) $data['thumbnail_style'];
       }
+    }
+
+    if (!$fallback_to_default) {
+      return '';
     }
 
     if (ImageStyle::load('medium')) {

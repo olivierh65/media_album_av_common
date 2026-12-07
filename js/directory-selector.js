@@ -7,6 +7,15 @@
   'use strict';
 
   /**
+   * Returns the CSRF token injected via drupalSettings (SEC-1).
+   */
+  function avCsrfToken() {
+    return (typeof drupalSettings !== 'undefined'
+      && drupalSettings.mediaAlbumAvSecurity
+      && drupalSettings.mediaAlbumAvSecurity.csrfToken) || '';
+  }
+
+  /**
    * Initialize jstree for directory selection.
    */
   Drupal.behaviors.mediaTaxonomyDirectorySelector = {
@@ -109,6 +118,7 @@
             url: '/admin/media_album_av_common/directory/move-term',
             type: 'POST',
             contentType: 'application/json',
+            headers: { 'X-CSRF-Token': avCsrfToken() },
             data: JSON.stringify({
               term_id: node.id,
               parent_id: newParentId,
@@ -264,6 +274,7 @@
       url: '/admin/media_album_av_common/directory/create-term',
       type: 'POST',
       contentType: 'application/json',
+      headers: { 'X-CSRF-Token': avCsrfToken() },
       data: JSON.stringify({
         vocabulary_id: vocabularyId,
         name: termName,
@@ -307,6 +318,7 @@
       url: '/admin/media_album_av_common/directory/delete-term',
       type: 'POST',
       contentType: 'application/json',
+      headers: { 'X-CSRF-Token': avCsrfToken() },
       data: JSON.stringify({
         term_id: termId,
       }),

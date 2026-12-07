@@ -174,3 +174,21 @@ function media_album_av_common_theme($existing, $type, $theme, $path) {
     ],
   ];
 }
+
+/**
+ * Implements hook_page_attachments().
+ *
+ * Exposes the CSRF token to the raw JSON POST endpoints of this module
+ * (taxonomy directory selector). Drupal does not protect JSON controller
+ * routes automatically.
+ *
+ * @param array<string, mixed> $attachments
+ *   The page attachments array.
+ */
+function media_album_av_common_page_attachments(array &$attachments): void {
+  $attachments['#attached']['drupalSettings']['mediaAlbumAvSecurity'] = [
+    'csrfToken' => \Drupal::csrfToken()->get(),
+  ];
+  // Jeton lié à la session : ne pas le mettre en cache pour un autre user.
+  $attachments['#cache']['contexts'][] = 'session';
+}

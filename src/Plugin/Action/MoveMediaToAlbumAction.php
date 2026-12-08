@@ -698,7 +698,7 @@ class MoveMediaToAlbumAction extends BaseAlbumAction {
 
       $this->configuration['grouped_media_fields'] = array_merge(
         $this->configuration['grouped_media_fields'],
-        $processed_fields
+        $values['step_2_wrapper']['step_2']['grouped_media_fields']
       );
     }
 

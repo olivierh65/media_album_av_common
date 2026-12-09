@@ -234,38 +234,10 @@ class SetAlbumAccessAction extends BaseAlbumAction {
     $new_roles = $this->configuration['allowed_roles'] ?? [];
     $gallery = $this->configuration['in_album_gallery'] ?? NULL;
 
-    $updated = [];
-    foreach ($album->get('field_media_album_av_media') as $item) {
-      $mid = (int) ($item->target_id ?? 0);
-      if (!in_array($mid, $mids, TRUE)) {
-        continue;
-      }
-      $current = method_exists($item, 'getAllowedRoles') ? $item->getAllowedRoles() : [];
-      if ($mode === 'replace') {
-        $final = $new_roles;
-      }
-      elseif ($mode === 'add') {
-        $final = array_values(array_unique(array_merge($current, $new_roles)));
-      }
-      else {
-        $final = array_values(array_diff($current, $new_roles));
-      }
-      if (method_exists($item, 'setAllowedRoles')) {
-        $item->setAllowedRoles($final);
-      }
-      else {
-        $item->set('allowed_roles', $final ? json_encode($final) : NULL);
-      }
-      if ($gallery !== NULL && $gallery !== '') {
-        if (method_exists($item, 'setInAlbumGallery')) {
-          $item->setInAlbumGallery((bool) $gallery);
-        }
-        else {
-          $item->set('in_album_gallery', (int) $gallery);
-        }
-      }
-      $updated[] = $mid;
+    if ($gallery === '') {
+      $gallery = NULL;
     }
+    $updated = $this->applyAccessToAlbumItems($album, $mids, $mode, $new_roles, $gallery);
 
     if (!empty($updated)) {
       $album->save();
@@ -361,6 +333,33 @@ class SetAlbumAccessAction extends BaseAlbumAction {
       $gallery = NULL;
     }
 
+    $updated = $this->applyAccessToAlbumItems($album, $mids, $mode, $new_roles, $gallery);
+    if (!empty($updated)) {
+      $album->save();
+    }
+    return $updated;
+  }
+
+  /**
+   * Apply allowed roles / in-album gallery to the selected album items.
+   *
+   * Shared by the executeMultiple() and execute() paths.
+   *
+   * @param \Drupal\node\NodeInterface $album
+   *   The album node.
+   * @param int[] $mids
+   *   Media IDs to update.
+   * @param string $mode
+   *   'replace', 'add' or 'remove' (any other value behaves as remove).
+   * @param array $new_roles
+   *   Roles to apply.
+   * @param mixed $gallery
+   *   In-album gallery flag, or NULL to leave unchanged.
+   *
+   * @return int[]
+   *   IDs of the updated media items.
+   */
+  protected function applyAccessToAlbumItems($album, array $mids, $mode, $new_roles, $gallery): array {
     $updated = [];
     foreach ($album->get('field_media_album_av_media') as $item) {
       $mid = (int) ($item->target_id ?? 0);
@@ -392,9 +391,6 @@ class SetAlbumAccessAction extends BaseAlbumAction {
         }
       }
       $updated[] = $mid;
-    }
-    if (!empty($updated)) {
-      $album->save();
     }
     return $updated;
   }

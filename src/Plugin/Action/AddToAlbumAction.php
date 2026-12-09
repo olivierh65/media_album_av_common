@@ -117,56 +117,7 @@ class AddToAlbumAction extends BaseAlbumAction {
       return;
     }
 
-    // Add media to album node fields.
-    $media_field_found = FALSE;
-
-    try {
-      $query = $this->entityTypeManager->getStorage('field_config')
-        ->getQuery()
-        ->condition('entity_type', 'node')
-        ->condition('bundle', $this->albumNode->bundle());
-
-      $field_ids = $query->execute();
-      $field_configs = [];
-
-      if (!empty($field_ids)) {
-        $field_configs = $this->entityTypeManager->getStorage('field_config')
-          ->loadMultiple($field_ids);
-      }
-    }
-    catch (\Exception $e) {
-      \Drupal::logger('media_drop')
-        ->warning('Error loading field configs in execute: @message', [
-          '@message' => $e->getMessage(),
-        ]);
-      $field_configs = [];
-    }
-
-    foreach ($field_configs as $field_config) {
-      $field_type = $field_config->get('field_type');
-      if ($field_type === 'entity_reference' || $field_type === 'media_album_media_reference') {
-        $field_name = $field_config->getName();
-
-        if ($field_config->getSetting('target_type') === 'media') {
-          $media_field_found = TRUE;
-          $target_bundles = $field_config->getSetting('handler_settings')['target_bundles'] ?? [];
-
-          if (empty($target_bundles) || in_array($entity->bundle(), $target_bundles)) {
-            $this->addMediaToField($this->albumNode, $field_name, $entity);
-            break;
-          }
-        }
-      }
-    }
-
-    if (!$media_field_found) {
-      \Drupal::messenger()->addWarning(
-        $this->t('No media reference field found on album "@album" that accepts media type "@type".', [
-          '@album' => $this->albumNode->label(),
-          '@type' => $entity->bundle(),
-        ])
-      );
-    }
+    $media_field_found = $this->addMediaToAlbumField($entity);
 
     // Apply field values to media entity.
     if (!empty($this->configuration['album_field_values'])) {

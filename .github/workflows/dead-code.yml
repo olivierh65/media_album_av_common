@@ -1,0 +1,257 @@
+name: Dead Code & PHPStan Analysis
+
+on:
+  workflow_dispatch:
+
+jobs:
+  phpstan-dead-code:
+    name: Cross-Module PHPStan & Dead Code
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read # Nécessaire pour télécharger le dernier artefact semgrep-report
+      contents: read
+
+    steps:
+    # Module principal analysé
+      - name: Checkout current module
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          path: workspace/media_album_av_common
+
+      # Module dépendant 1
+      - name: Checkout media_album_av
+        uses: actions/checkout@v7
+        with:
+          repository: olivierh65/media_album_av
+          path: workspace/modules_context/media_album_av
+      # Module dépendant 2
+      - name: Checkout media_drop
+        uses: actions/checkout@v7
+        with:
+          repository: olivierh65/media_drop
+          path: workspace/modules_context/media_drop
+      # Module dépendant 3
+      - name: Checkout media_album_fancybox
+        uses: actions/checkout@v7
+        with:
+          repository: olivierh65/media_album_fancybox
+          path: workspace/modules_context/media_album_fancybox
+      # Module dépendant
+      - name: Checkout media_album_light_table_style
+        uses: actions/checkout@v7
+        with:
+          repository: olivierh65/media_album_light_table_style
+          path: workspace/modules_context/media_album_light_table_style
+
+      - name: Setup PHP & PHPStan tools
+        run: |
+          mkdir -p /tmp/phpstan-tools
+          composer require --working-dir=/tmp/phpstan-tools --no-interaction --no-plugins \
+            phpstan/phpstan \
+            mglaman/phpstan-drupal \
+            shipmonk/dead-code-detector \
+            jbelien/phpstan-sarif-formatter \
+            drupal/core
+      # Génération dynamique du fichier phpstan.neon dans le runner
+      - name: Generate phpstan.neon & Run analysis
+        working-directory: workspace/media_album_av_common
+        run: |
+          cat << EOF > /tmp/phpstan.neon
+          includes:
+            - /tmp/phpstan-tools/vendor/mglaman/phpstan-drupal/extension.neon
+            - /tmp/phpstan-tools/vendor/shipmonk/dead-code-detector/rules.neon
+          parameters:
+            level: 5
+            paths:
+              - ${{ github.workspace }}/workspace/media_album_av_common/src
+              - ${{ github.workspace }}/workspace/media_album_av_common/media_album_av_common.module
+              - ${{ github.workspace }}/workspace/media_album_av_common/media_album_av_common.install
+            scanDirectories:
+              - ${{ github.workspace }}/workspace/modules_context
+          services:
+            errorFormatter.sarif:
+                class: PHPStanSarifErrorFormatter\SarifErrorFormatter
+                arguments:
+                    relativePathHelper: @simpleRelativePathHelper
+                    currentWorkingDirectory: %currentWorkingDirectory%
+                    pretty: true
+          EOF
+          /tmp/phpstan-tools/vendor/bin/phpstan analyse \
+            -c /tmp/phpstan.neon \
+            --error-format=sarif \
+            --no-progress > phpstan.sarif || true
+      # Vérification de la présence des fichiers analysés par PHPStan
+      - name: Check PHPStan files tracking
+        working-directory: workspace/media_album_av_common
+        run: |
+          for file in \
+            media_album_av_common.install \
+            media_album_av_common.module \
+            src/Controller/GroupingController.php \
+            src/Form/ActionConfigForm.php \
+            src/Service/MediaSaver.php
+          do
+            echo "=== $file ==="
+            git ls-files --error-unmatch "$file" || true
+            git check-ignore -v "$file" || true
+            test -f "$file" && echo "FILE EXISTS"
+          done
+      # Récupération du dernier rapport Semgrep sans relancer le scan
+      - name: Download latest Semgrep artifact
+        working-directory: workspace/media_album_av_common
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          RUN_ID=$(gh run list --workflow=build.yml --status=success --limit=1 --json databaseId -q '.[0].databaseId')
+          if [ -n "$RUN_ID" ]; then
+            gh run download "$RUN_ID" --name semgrep-report
+          else
+            echo '{"version":"2.1.0","runs":[]}' > semgrep.sarif
+          fi
+      - name: Normalize Semgrep SARIF paths
+        if: false
+        working-directory: workspace/media_album_av_common
+        run: |
+          jq '
+            .runs |= map(
+              .originalUriBaseIds = {} |
+              .results |= map(
+                if .locations then
+                  .locations |= map(
+                    if .physicalLocation.artifactLocation then
+                      .physicalLocation.artifactLocation |=
+                        del(.uriBaseId)
+                    else .
+                    end
+                  )
+                else .
+                end
+              )
+            )
+          ' semgrep.sarif > semgrep-normalized.sarif
+          jq -r '
+            .runs[].results[] |
+            .ruleId as $rule |
+            .locations[]?.physicalLocation |
+            [
+              $rule,
+              .artifactLocation.uri,
+              (.region.startLine // 0)
+            ] | @tsv
+          ' semgrep.sarif | head -30
+          mv semgrep-normalized.sarif semgrep.sarif
+      - name: Normalize PHPStan SARIF paths
+        if: false
+        working-directory: workspace/media_album_av_common
+        run: |
+          jq '
+            .runs |= map(
+              del(.originalUriBaseIds)
+              | .results |= map(
+                  .locations |= map(
+                    if .physicalLocation.artifactLocation.uriBaseId == "WORKINGDIR"
+                    then del(.physicalLocation.artifactLocation.uriBaseId)
+                    else .
+                    end
+                  )
+                )
+            )
+          ' phpstan.sarif > phpstan.normalized.sarif
+          mv phpstan.normalized.sarif phpstan.sarif
+      - name: Debug SARIF paths
+        working-directory: workspace/media_album_av_common
+        run: |
+          echo "=== Project root ==="
+          pwd
+          echo "=== Source files ==="
+          ls -l src/Service/MediaSaver.php
+          ls -l scripts/remux_videos_faststart.php
+          echo "=== Sonar project base ==="
+          pwd
+          echo "=== Git root ==="
+          git rev-parse --show-toplevel
+          echo "=== SARIF paths ==="
+          jq -r '.runs[].results[].locations[]?.physicalLocation.artifactLocation |
+            [.uriBaseId, .uri] | @tsv' phpstan.sarif | sort -u
+          echo "=== SARIF paths ==="
+          jq '{
+            originalUriBaseIds: .runs[0].originalUriBaseIds,
+            artifacts: [
+              .runs[0].artifacts[:10][]?
+              | .location
+            ],
+            locations: [
+              .runs[0].results[:10][]?
+              | .locations[0].physicalLocation
+            ]
+          }' phpstan.sarif
+          for report in phpstan.sarif semgrep.sarif; do
+            echo "=== $report ==="
+            jq '.runs[].originalUriBaseIds' "$report"
+          done
+          for report in phpstan.sarif semgrep.sarif; do
+            echo "=== $report ==="
+            jq -r '
+              .runs[].results[]?.locations[]?.physicalLocation?
+              | [
+                  .artifactLocation.uri,
+                  (.artifactLocation.uriBaseId // ""),
+                  (.region.startLine // 0 | tostring)
+                ] | @tsv
+            ' "$report" | sort -u | head -40
+          done
+      - name: Inspect RegExp SARIF issue
+        working-directory: workspace/media_album_av_common
+        run: |
+          for report in phpstan.sarif semgrep.sarif; do
+            echo "========== $report =========="
+            jq '
+              .runs[] as $run |
+              $run.results[] |
+              select(
+                (.message.text // "") |
+                test("RegExp\\(\\)|Regular Expression Denial"; "i")
+              ) |
+              {
+                ruleId,
+                message,
+                locations,
+                relatedLocations,
+                stacks
+              }
+            ' "$report"
+          done
+      - name: Convert SARIF paths to absolute file URIs
+        working-directory: workspace/media_album_av_common
+        run: |
+          PROJECT_ROOT=$(pwd)
+          for f in phpstan.sarif semgrep.sarif; do
+            echo "Normalizing $f"
+            jq --arg root "file://$PROJECT_ROOT/" '
+              .runs[] |= (
+                del(.originalUriBaseIds) |
+                .results[]?.locations[]?.physicalLocation.artifactLocation |= (
+                  del(.uriBaseId) |
+                  # 1) Retirer le suffixe PHPStan " (in context of ...)"
+                  .uri |= sub(" \\(in context of .*\\)$"; "") |
+                  # 2) Ajouter le préfixe absolu
+                  .uri = ($root + .uri)
+                )
+              )
+            ' "$f" > "${f%.sarif}_abs.sarif"
+          done
+          echo "--- Vérification ---"
+          jq -r '.runs[].results[:3][]?.locations[0].physicalLocation.artifactLocation.uri' \
+            phpstan_abs.sarif semgrep_abs.sarif
+      # Envoi vers SonarQube (PHPStan + dernier rapport Semgrep conservé)
+      - name: Send combined reports to SonarQube
+        uses: SonarSource/sonarqube-scan-action@v8
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
+        with:
+          projectBaseDir: workspace/media_album_av_common
+          args: >
+            -Dsonar.sarifReportPaths=phpstan_abs.sarif,semgrep_abs.sarif -Dsonar.verbose=true
+

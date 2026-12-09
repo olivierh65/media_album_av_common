@@ -2,6 +2,7 @@
 
 namespace Drupal\media_album_av_common\Plugin\Action;
 
+use Drupal\Component\Utility\Html;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Form\FormStateInterface;
 use Drupal\Core\Session\AccountInterface;
@@ -241,12 +242,12 @@ class BulkEditMediaAction extends BaseAlbumAction {
     $output = '<ul>';
 
     foreach ($common_fields['bundles'] as $bundle => $medias) {
-      $bundle_label = $this->entityTypeManager
+      $media_type = $this->entityTypeManager
         ->getStorage('media_type')
-        ->load($bundle)
-        ->label();
+        ->load($bundle);
+      $bundle_label = $media_type ? $media_type->label() : $bundle;
 
-      $output .= '<li><strong>' . $bundle_label . '</strong> : ' . count($medias) . ' media</li>';
+      $output .= '<li><strong>' . Html::escape($bundle_label) . '</strong> : ' . count($medias) . ' media</li>';
     }
 
     $output .= '</ul>';
@@ -270,8 +271,10 @@ class BulkEditMediaAction extends BaseAlbumAction {
     $unique_values = array_unique($values);
 
     if (count($unique_values) === 1) {
-      // Unserialize the value to get the original field value.
-      return unserialize(reset($unique_values));
+      // Unserialize the value to get the original field value. The data was
+      // produced above from field values (arrays/scalars only), so forbid
+      // object instantiation to avoid PHP object injection.
+      return unserialize(reset($unique_values), ['allowed_classes' => FALSE]);
     }
 
     return NULL;

@@ -7,6 +7,7 @@ use Drupal\media_album_av_common\Service\DirectoryService;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 
 /**
  * Controller for taxonomy directory management operations.
@@ -46,6 +47,8 @@ class TaxonomyDirectoryController extends ControllerBase {
    *   JSON response with the new term ID or error message.
    */
   public function createTerm(Request $request) {
+    // SEC-1 : endpoint POST JSON => protection CSRF obligatoire.
+    $this->assertCsrf($request);
     // Check permission.
     if (!$this->currentUser()->hasPermission('manage media_drop albums')) {
       return new JsonResponse(['success' => FALSE, 'message' => 'Access denied'], 403);
@@ -93,6 +96,8 @@ class TaxonomyDirectoryController extends ControllerBase {
    *   JSON response with success status.
    */
   public function deleteTerm(Request $request) {
+    // SEC-1 : endpoint POST JSON => protection CSRF obligatoire.
+    $this->assertCsrf($request);
     // Check permission.
     if (!$this->currentUser()->hasPermission('manage media_drop albums')) {
       return new JsonResponse(['success' => FALSE, 'message' => 'Access denied'], 403);
@@ -129,6 +134,8 @@ class TaxonomyDirectoryController extends ControllerBase {
    *   JSON response with success status.
    */
   public function moveTerm(Request $request) {
+    // SEC-1 : endpoint POST JSON => protection CSRF obligatoire.
+    $this->assertCsrf($request);
     // Check permission.
     if (!$this->currentUser()->hasPermission('manage media_drop albums')) {
       return new JsonResponse(['success' => FALSE, 'message' => 'Access denied'], 403);
@@ -179,6 +186,8 @@ class TaxonomyDirectoryController extends ControllerBase {
    *   JSON response with success status.
    */
   public function updateTerm(Request $request) {
+    // SEC-1 : endpoint POST JSON => protection CSRF obligatoire.
+    $this->assertCsrf($request);
     // Check permission.
     if (!$this->currentUser()->hasPermission('manage media_drop albums')) {
       return new JsonResponse(['success' => FALSE, 'message' => 'Access denied'], 403);
@@ -258,6 +267,22 @@ class TaxonomyDirectoryController extends ControllerBase {
         'success' => FALSE,
         'error' => $e->getMessage(),
       ], 400);
+    }
+  }
+
+  /**
+   * Validates the X-CSRF-Token header (SEC-1).
+   *
+   * Drupal does not automatically protect raw JSON controller routes; without
+   * this check a malicious site could POST state-changing requests with the
+   * victim's session cookie.
+   *
+   * @throws \Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException
+   */
+  protected function assertCsrf(Request $request): void {
+    $token = (string) $request->headers->get('X-CSRF-Token', '');
+    if ($token === '' || !\Drupal::csrfToken()->validate($token)) {
+      throw new AccessDeniedHttpException('Invalid or missing CSRF token.');
     }
   }
 

@@ -221,8 +221,17 @@ class MediaSaver {
     if (!is_file($local_path) || !is_readable($local_path)) {
       return NULL;
     }
+    // Authoritative size: the local staging copy we are about to push.
+    // Core File::preSave() re-derives the size via filesize($uri), which
+    // fails on S3-backed schemes (s3fs url_stat relies on its metadata
+    // cache and returns FALSE for freshly written objects), leaving the
+    // recorded filesize NULL — which later breaks ranged video playback.
+    $size = @filesize($local_path);
     $existing = $this->loadFileByUri($target_uri);
     if ($existing && !$replace) {
+      if ($size !== FALSE) {
+        $this->backfillFileSize($existing, (int) $size);
+      }
       return $existing;
     }
     $directory = $this->fileSystem->dirname($target_uri);
@@ -240,6 +249,9 @@ class MediaSaver {
         $this->albumLog('error', 'Could not overwrite @uri: @msg.', ['@uri' => $target_uri, '@msg' => $e->getMessage()]);
         return NULL;
       }
+      if ($size !== FALSE) {
+        $this->backfillFileSize($existing, (int) $size);
+      }
       return $existing;
     }
     try {
@@ -255,12 +267,18 @@ class MediaSaver {
     // A rename may have occurred on collision: reuse if it already exists.
     $file = $this->loadFileByUri($uri);
     if ($file) {
+      if ($size !== FALSE) {
+        $this->backfillFileSize($file, (int) $size);
+      }
       return $file;
     }
     $file = $this->entityTypeManager->getStorage('file')->create([
       'uri' => $uri,
       'status' => 1,
     ]);
+    if ($size !== FALSE && $size > 0) {
+      $file->setSize((int) $size);
+    }
     try {
       $file->save();
     }
@@ -269,6 +287,35 @@ class MediaSaver {
       return NULL;
     }
     return $file;
+  }
+
+  /**
+   * Records the authoritative file size on a File entity.
+   *
+   * Core File::preSave() derives the size via filesize($uri), which fails
+   * for S3-backed schemes (s3fs url_stat relies on its metadata cache and
+   * returns FALSE for freshly written objects), leaving filesize NULL.
+   * The size of the local source that was just pushed is authoritative.
+   *
+   * @param \Drupal\file\FileInterface $file
+   *   The managed file entity to update.
+   * @param int $size
+   *   The authoritative size in bytes.
+   */
+  protected function backfillFileSize(FileInterface $file, int $size): void {
+    if ($size <= 0 || (int) $file->getSize() === $size) {
+      return;
+    }
+    try {
+      $file->setSize($size);
+      $file->save();
+    }
+    catch (\Exception $e) {
+      $this->albumLog('warning', 'Could not record size for @uri: @msg.', [
+        '@uri' => $file->getFileUri(),
+        '@msg' => $e->getMessage(),
+      ]);
+    }
   }
 
   /**
@@ -304,6 +351,11 @@ class MediaSaver {
     catch (\Exception $e) {
       $this->albumLog('error', 'Could not write data to @uri: @msg.', ['@uri' => $destination_uri, '@msg' => $e->getMessage()]);
       return NULL;
+    }
+    if ($file) {
+      // writeData() relies on core preSave/filesize(), unreliable on
+      // S3-backed schemes: the byte length of $data is authoritative.
+      $this->backfillFileSize($file, strlen($data));
     }
     return $file ?: NULL;
   }

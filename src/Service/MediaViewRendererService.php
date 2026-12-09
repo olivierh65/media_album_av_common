@@ -341,7 +341,7 @@ class MediaViewRendererService {
     $processed = [];
 
     foreach ($groups as $group_key => $group_data) {
-      $idx = rand();
+      $idx = random_int(0, PHP_INT_MAX);
       $group_item = [
         'title' => trim(strip_tags($group_data['group'])) ?? '',
         'level' => $group_data['level'] ?? $depth,

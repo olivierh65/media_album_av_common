@@ -764,10 +764,13 @@ abstract class BaseAlbumAction extends ConfigurableActionBase implements Contain
   /**
    * Build the directory selector element.
    *
+   * @param int $prefered_directory_tid
+   *   The preferred directory term ID from album. -1 if not defined.
+   *
    * @return array
    *   Form element array for directory selection.
    */
-  protected function buildDirectorySelector() {
+  protected function buildDirectorySelector($prefered_directory_tid = -1) {
     $config = \Drupal::config('media_directories.settings');
     $vocabulary_id = $config->get('directory_taxonomy');
 
@@ -797,6 +800,17 @@ abstract class BaseAlbumAction extends ConfigurableActionBase implements Contain
     // This preserves the hierarchy from ROOT for each used directory.
     // Directories that contain media.
     $used_direct = $this->usedDirectoriesCache;
+
+    // Track preferred directory separately (may or may not be in $used_direct).
+    $is_preferred_in_use = FALSE;
+    if ($prefered_directory_tid !== -1 && $prefered_directory_tid !== NULL) {
+      $is_preferred_in_use = in_array($prefered_directory_tid, $used_direct);
+      // Add preferred directory to used_direct to include it in the "used" section.
+      if (!in_array($prefered_directory_tid, $used_direct)) {
+        $used_direct[] = $prefered_directory_tid;
+      }
+    }
+
     $used_chains = [];
 
     foreach ($used_direct as $used_id) {
@@ -827,11 +841,23 @@ abstract class BaseAlbumAction extends ConfigurableActionBase implements Contain
         if (!isset($used_options[$chain_tid])) {
           // Build label with indentation based on position in chain.
           $indent = str_repeat('– ', $depth);
-          $term_label = ($chain_tid === 0) ? 'Root (no directory)' : $terms_by_id[$chain_tid]->label();
+          // Use == because some terms are stored as int and some as string, depending on how they are loaded.
+          $term_label = ($chain_tid == 0) ? 'Root (no directory)' : $terms_by_id[$chain_tid]->label();
 
-          // Determine if this is a direct media location or ancestor.
-          if (in_array($chain_tid, $used_direct)) {
-            $label = $indent . '★ ' . $term_label;
+          // Determine markers for this directory:
+          // ★ = actually used (contains media)
+          // ◆ = preferred directory
+          // ★◆ = both used and preferred.
+          $markers = '';
+          if (in_array($chain_tid, $this->usedDirectoriesCache)) {
+            $markers .= '★ ';
+          }
+          if ($chain_tid == $prefered_directory_tid && $prefered_directory_tid != -1) {
+            $markers .= '◆ ';
+          }
+
+          if ($markers) {
+            $label = $indent . $markers . $term_label;
           }
           else {
             $label = $indent . $term_label;
@@ -859,9 +885,17 @@ abstract class BaseAlbumAction extends ConfigurableActionBase implements Contain
     $root_label = '– Root (no directory)';
     $options[0] = $root_label;
 
-    // If ROOT is in used directories, add it to the used_options group instead.
-    if (in_array(0, $used_direct)) {
-      $root_label = '– ★ Root (no directory)';
+    // Handle ROOT specially if it's used or preferred.
+    $root_markers = '';
+    if (in_array(0, $this->usedDirectoriesCache)) {
+      $root_markers .= '★ ';
+    }
+    if ($prefered_directory_tid == 0) {
+      $root_markers .= '◆ ';
+    }
+
+    if ($root_markers) {
+      $root_label = '– ' . $root_markers . 'Root (no directory)';
       $used_options[0] = $root_label;
       // Remove from standalone.
       unset($options[0]);
@@ -873,19 +907,28 @@ abstract class BaseAlbumAction extends ConfigurableActionBase implements Contain
     }
 
     if (!empty($used_options)) {
-      $options[(string) $this->t('→ Currently used directories (★)')] = $used_options;
+      $options[(string) $this->t('→ Currently used directories (★) / Preferred (◆)')] = $used_options;
     }
 
     if (!empty($unused_options)) {
       $options[(string) $this->t('→ Other directories')] = $unused_options;
     }
 
+    // Determine default value: preferred directory if set, otherwise from configuration.
+    $default_value = 0;
+    if ($prefered_directory_tid != -1 && $prefered_directory_tid != NULL) {
+      $default_value = $prefered_directory_tid;
+    }
+    else {
+      $default_value = $this->configuration['directory_tid'] ?? 0;
+    }
+
     return [
       '#type' => 'select',
       '#title' => $this->t('Move to directory'),
       '#options' => $options,
-      '#default_value' => $this->configuration['directory_tid'] ?? 0,
-      '#description' => $this->t('Optionally move the selected media to this directory. Directories marked with ★ are currently used in this album. Indentation shows the directory hierarchy.'),
+      '#default_value' => $default_value,
+      '#description' => $this->t('Optionally move the selected media to this directory. Directories marked with ★ are currently used in this album. Directories marked with ◆ are the album\'s preferred directory. Indentation shows the directory hierarchy.'),
     ];
   }
 
@@ -1638,6 +1681,69 @@ abstract class BaseAlbumAction extends ConfigurableActionBase implements Contain
         );
       }
     }
+  }
+
+  /**
+   * Add a media entity to the first compatible media reference field of the album node.
+   *
+   * @param \Drupal\media\MediaInterface $entity
+   *   The media entity.
+   *
+   * @return bool
+   *   TRUE if a compatible media reference field was found on the album node.
+   */
+  protected function addMediaToAlbumField($entity): bool {
+    $media_field_found = FALSE;
+
+    try {
+      $query = $this->entityTypeManager->getStorage('field_config')
+        ->getQuery()
+        ->condition('entity_type', 'node')
+        ->condition('bundle', $this->albumNode->bundle());
+
+      $field_ids = $query->execute();
+      $field_configs = [];
+
+      if (!empty($field_ids)) {
+        $field_configs = $this->entityTypeManager->getStorage('field_config')
+          ->loadMultiple($field_ids);
+      }
+    }
+    catch (\Exception $e) {
+      \Drupal::logger('media_drop')
+        ->warning('Error loading field configs in execute: @message', [
+          '@message' => $e->getMessage(),
+        ]);
+      $field_configs = [];
+    }
+
+    foreach ($field_configs as $field_config) {
+      $field_type = $field_config->get('field_type');
+      if ($field_type === 'entity_reference' || $field_type === 'media_album_media_reference') {
+        $field_name = $field_config->getName();
+
+        if ($field_config->getSetting('target_type') === 'media') {
+          $media_field_found = TRUE;
+          $target_bundles = $field_config->getSetting('handler_settings')['target_bundles'] ?? [];
+
+          if (empty($target_bundles) || in_array($entity->bundle(), $target_bundles)) {
+            $this->addMediaToField($this->albumNode, $field_name, $entity);
+            break;
+          }
+        }
+      }
+    }
+
+    if (!$media_field_found) {
+      \Drupal::messenger()->addWarning(
+        $this->t('No media reference field found on album "@album" that accepts media type "@type".', [
+          '@album' => $this->albumNode->label(),
+          '@type' => $entity->bundle(),
+        ])
+      );
+    }
+
+    return $media_field_found;
   }
 
   /**

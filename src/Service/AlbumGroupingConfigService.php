@@ -333,30 +333,7 @@ class AlbumGroupingConfigService {
    *   The image style ID, or empty string when unset.
    */
   public function getNodeImageStyleConfig(NodeInterface $album_node, bool $fallback_to_default = TRUE): string {
-    if ($album_node->hasField('field_mav_image_style') && !$album_node->get('field_mav_image_style')->isEmpty()) {
-      $value = (string) $album_node->get('field_mav_image_style')->value;
-      if ($value !== '' && ImageStyle::load($value)) {
-        return $value;
-      }
-    }
-
-    $config = \Drupal::config('media_album_av.settings');
-    $grouping_field = $config->get('grouping_config_field') ?? 'field_media_album_av_grouping';
-
-    if ($album_node->hasField($grouping_field)) {
-      foreach ($album_node->get($grouping_field) as $item) {
-        $data = json_decode($item->value ?? '', TRUE);
-        if (isset($data['image_style']) && $data['image_style'] !== '' && ImageStyle::load($data['image_style'])) {
-          return (string) $data['image_style'];
-        }
-      }
-    }
-
-    if ($fallback_to_default && ImageStyle::load('media_album_av')) {
-      return 'media_album_av';
-    }
-
-    return '';
+    return $this->getNodeStyleConfig($album_node, 'field_mav_image_style', 'image_style', ['media_album_av'], $fallback_to_default);
   }
 
   /**
@@ -376,8 +353,32 @@ class AlbumGroupingConfigService {
    *   The image style ID, or empty string when unset.
    */
   public function getNodeThumbnailStyleConfig(NodeInterface $album_node, bool $fallback_to_default = TRUE): string {
-    if ($album_node->hasField('field_mav_thumbnail_style') && !$album_node->get('field_mav_thumbnail_style')->isEmpty()) {
-      $value = (string) $album_node->get('field_mav_thumbnail_style')->value;
+    return $this->getNodeStyleConfig($album_node, 'field_mav_thumbnail_style', 'thumbnail_style', ['medium', 'thumbnail'], $fallback_to_default);
+  }
+
+  /**
+   * Shared implementation for the node image/thumbnail style getters.
+   *
+   * Reads the dedicated field first, then falls back to the legacy grouping
+   * config field JSON items, then to the given fallback styles.
+   *
+   * @param \Drupal\node\NodeInterface $album_node
+   *   The album node.
+   * @param string $field_name
+   *   The dedicated style field name.
+   * @param string $json_key
+   *   The style key in the legacy grouping config JSON items.
+   * @param string[] $fallback_styles
+   *   Style IDs tried in order when $fallback_to_default is TRUE.
+   * @param bool $fallback_to_default
+   *   Whether to fall back to $fallback_styles.
+   *
+   * @return string
+   *   The image style ID, or empty string when unset.
+   */
+  private function getNodeStyleConfig(NodeInterface $album_node, string $field_name, string $json_key, array $fallback_styles, bool $fallback_to_default = TRUE): string {
+    if ($album_node->hasField($field_name) && !$album_node->get($field_name)->isEmpty()) {
+      $value = (string) $album_node->get($field_name)->value;
       if ($value !== '' && ImageStyle::load($value)) {
         return $value;
       }
@@ -389,21 +390,18 @@ class AlbumGroupingConfigService {
     if ($album_node->hasField($grouping_field)) {
       foreach ($album_node->get($grouping_field) as $item) {
         $data = json_decode($item->value ?? '', TRUE);
-        if (isset($data['thumbnail_style']) && $data['thumbnail_style'] !== '' && ImageStyle::load($data['thumbnail_style'])) {
-          return (string) $data['thumbnail_style'];
+        if (isset($data[$json_key]) && $data[$json_key] !== '' && ImageStyle::load($data[$json_key])) {
+          return (string) $data[$json_key];
         }
       }
     }
 
-    if (!$fallback_to_default) {
-      return '';
-    }
-
-    if (ImageStyle::load('medium')) {
-      return 'medium';
-    }
-    if (ImageStyle::load('thumbnail')) {
-      return 'thumbnail';
+    if ($fallback_to_default) {
+      foreach ($fallback_styles as $fallback_style) {
+        if (ImageStyle::load($fallback_style)) {
+          return $fallback_style;
+        }
+      }
     }
 
     return '';

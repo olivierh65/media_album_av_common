@@ -501,18 +501,28 @@ class MediaSaver {
    * Résout le binaire ffmpeg (config media_thumbnails_video ou PATH).
    */
   protected function resolveFfmpegBinary(): ?string {
+    return $this->resolveVideoBinary('ffmpeg');
+  }
+
+  /**
+   * Résout un binaire vidéo (config media_thumbnails_video ou PATH).
+   *
+   * @param string $binary
+   *   Nom du binaire ('ffmpeg' ou 'ffprobe'), aussi clé de configuration.
+   */
+  protected function resolveVideoBinary(string $binary): ?string {
     try {
       $config = \Drupal::config('media_thumbnails_video.settings');
-      $configured = $config->get('ffmpeg');
+      $configured = $config->get($binary);
       if ($configured && is_executable($configured)) {
         return $configured;
       }
     }
     catch (\Throwable) {
     }
-    foreach (['/usr/sbin/ffmpeg', '/usr/bin/ffmpeg', 'ffmpeg'] as $candidate) {
-      if ($candidate === 'ffmpeg') {
-        exec('command -v ffmpeg 2>/dev/null', $out, $code);
+    foreach (["/usr/sbin/$binary", "/usr/bin/$binary", $binary] as $candidate) {
+      if ($candidate === $binary) {
+        exec('command -v ' . $binary . ' 2>/dev/null', $out, $code);
         if ($code === 0 && !empty($out[0])) {
           return trim($out[0]);
         }
@@ -695,28 +705,7 @@ class MediaSaver {
    * Résout le binaire ffprobe (config media_thumbnails_video ou PATH).
    */
   protected function resolveFfprobeBinary(): ?string {
-    try {
-      $config = \Drupal::config('media_thumbnails_video.settings');
-      $configured = $config->get('ffprobe');
-      if ($configured && is_executable($configured)) {
-        return $configured;
-      }
-    }
-    catch (\Throwable) {
-    }
-    foreach (['/usr/sbin/ffprobe', '/usr/bin/ffprobe', 'ffprobe'] as $candidate) {
-      if ($candidate === 'ffprobe') {
-        exec('command -v ffprobe 2>/dev/null', $out, $code);
-        if ($code === 0 && !empty($out[0])) {
-          return trim($out[0]);
-        }
-        continue;
-      }
-      if (is_executable($candidate)) {
-        return $candidate;
-      }
-    }
-    return NULL;
+    return $this->resolveVideoBinary('ffprobe');
   }
 
   /**

@@ -5,7 +5,10 @@
  * Primary module hooks for Media Album AV - Common module.
  */
 
+use Drupal\Core\Access\AccessResult;
 use Drupal\Core\Entity\EntityInterface;
+use Drupal\Core\Session\AccountInterface;
+use Drupal\file\FileInterface;
 use Drupal\media\MediaInterface;
 use Drupal\media_album_av_common\Service\MediaSaver;
 
@@ -191,6 +194,55 @@ function media_album_av_common_page_attachments(array &$attachments): void {
   ];
   // Jeton lié à la session : ne pas le mettre en cache pour un autre user.
   $attachments['#cache']['contexts'][] = 'session';
+}
+
+/**
+ * Implements hook_entity_access().
+ *
+ * Grants the `download` operation on file entities that the account
+ * may legitimately see through an album: a media referencing the file
+ * (as source or thumbnail, or as the producer of a generated video
+ * thumbnail) is viewable in one of its albums under the shared
+ * album-media access rule. Without this, the core file module's
+ * hook_file_download() vetoes (-1) every private/albumav derivative
+ * whose referencing media fails the plain media `view` check — even
+ * when the containing album is viewable — because file access knows
+ * nothing about album containers. Neutral otherwise (no opinion):
+ * core/other handlers keep deciding for unrelated files.
+ */
+function media_album_av_common_entity_access(EntityInterface $entity, $operation, AccountInterface $account) {
+  if (!$entity instanceof FileInterface || $operation !== 'download') {
+    return AccessResult::neutral();
+  }
+  $scheme = \Drupal\Core\StreamWrapper\StreamWrapperManager::getScheme($entity->getFileUri());
+  if (!in_array($scheme, ['private', 'albumav'], TRUE)) {
+    return AccessResult::neutral();
+  }
+  if (!\Drupal::hasService('media_album_av_common.album_media_access')) {
+    return AccessResult::neutral();
+  }
+  $access_service = \Drupal::service('media_album_av_common.album_media_access');
+  $medias = media_album_av_common_medias_for_private_uri($entity->getFileUri());
+  if ($medias === []) {
+    $medias = media_album_av_common_medias_for_generated_thumbnail_uri($entity->getFileUri());
+  }
+  foreach ($medias as $media) {
+    $album_nodes = media_album_av_common_albums_referencing_media((int) $media->id());
+    foreach ($album_nodes as $album) {
+      if ($access_service->canViewMediaInAlbum($media, $album, $account)) {
+        return AccessResult::allowed()
+          ->addCacheableDependency($entity)
+          ->addCacheableDependency($media)
+          ->addCacheableDependency($album);
+      }
+    }
+    if ($album_nodes === [] && $media->access('view', $account)) {
+      return AccessResult::allowed()
+        ->addCacheableDependency($entity)
+        ->addCacheableDependency($media);
+    }
+  }
+  return AccessResult::neutral();
 }
 
 /**

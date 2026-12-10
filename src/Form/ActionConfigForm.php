@@ -22,6 +22,23 @@ use Drupal\Core\Ajax\SettingsCommand;
  * Form for configuring media album actions.
  */
 class ActionConfigForm extends FormBase {
+
+  /**
+   * Action IDs listed in the light-table toolbar but not yet functional.
+   *
+   * They stay visible (so the intended surface is clear) but are
+   * intercepted before any configuration/execution: the dialog only
+   * shows a "not yet available" notice and submitting closes it with
+   * a warning. Activation = remove the ID from this list (the Add
+   * action already inherits Move's implementation with move = FALSE;
+   * EXIF keeps its doExtractExifData() path ready to rewire).
+   */
+  private const UNAVAILABLE_ACTIONS = [
+    'media_drop_add_to_album',
+    'add_to_album',
+    'media_drop_extract_exif',
+  ];
+
   use FieldWidgetBuilderTrait;
   use TaxonomyTrait;
   /**
@@ -211,8 +228,17 @@ class ActionConfigForm extends FormBase {
       return $form;
     }
 
-    // Ajouter les éléments de formulaire propres à l'action.
-    $form = $action->buildConfigurationForm($form, $form_state);
+    if (in_array($action_id, self::UNAVAILABLE_ACTIONS, TRUE)) {
+      $form['not_available'] = [
+        '#markup' => '<div class="messages messages--warning">' .
+          $this->t('@action is not yet available.', ['@action' => $action->getPluginDefinition()['label'] ?? $action_id]) .
+          '</div>',
+      ];
+    }
+    else {
+      // Ajouter les éléments de formulaire propres à l'action.
+      $form = $action->buildConfigurationForm($form, $form_state);
+    }
 
     // Champs cachés pour persister les données essentielles à travers les reloads AJAX.
     $form['action_id_hidden'] = [
@@ -445,6 +471,17 @@ class ActionConfigForm extends FormBase {
   protected function executeAction($action_id, $values) : array {
 
     $response = [];
+    if (in_array($action_id, self::UNAVAILABLE_ACTIONS, TRUE)) {
+      $definition = \Drupal::service('plugin.manager.action')->getDefinition($action_id);
+      $label = $definition['label'] ?? $action_id;
+      $response['status'] = 'warning';
+      $response['response'][] = new MessageCommand(
+        $this->t('@action is not yet available.', ['@action' => $label]),
+        NULL,
+        ['type' => 'warning']
+      );
+      return $response;
+    }
     $action_manager = \Drupal::service('plugin.manager.action');
     /** @var \Drupal\Core\Action\ConfigurableActionInterface $action */
     $action = $action_manager->createInstance($action_id);
@@ -514,6 +551,7 @@ class ActionConfigForm extends FormBase {
 
     $entities = [];
     $album_id = NULL;
+    $scope_term_id = NULL;
     foreach ($data['selected_items'] as $item) {
       if (!empty($item['media_id'])) {
         $media = $this->entityTypeManager
@@ -523,8 +561,13 @@ class ActionConfigForm extends FormBase {
           $entities[$media->id()] = $media;
         }
       }
-      if (empty($album_id) && !empty($item['nid'])) {
+      if (empty($album_id) && !empty($item['nid']) && (int) $item['nid'] > 0) {
         $album_id = (int) $item['nid'];
+      }
+      // No-album contexts (media_drop directory grouping): carry the
+      // directory term so the library fallback stays scoped to it.
+      if (empty($scope_term_id) && !empty($item['termid']) && (int) $item['termid'] > 0) {
+        $scope_term_id = (int) $item['termid'];
       }
     }
 
@@ -540,6 +583,7 @@ class ActionConfigForm extends FormBase {
 
     $action = $action_manager->createInstance($action_id, [
       'album_id' => $album_id,
+      'scope_term_id' => $scope_term_id,
       'threshold' => isset($values['threshold']) && is_numeric($values['threshold'])
         ? max(0, min(64, (int) $values['threshold']))
         : NULL,
@@ -583,7 +627,7 @@ class ActionConfigForm extends FormBase {
         }
       }
       // L'album est porté par chaque item (nid du groupe light table).
-      if (empty($album_id) && !empty($item['nid'])) {
+      if (empty($album_id) && !empty($item['nid']) && (int) $item['nid'] > 0) {
         $album_id = (int) $item['nid'];
       }
     }

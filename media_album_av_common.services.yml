@@ -96,3 +96,10 @@ services:
       - '@config.factory'
       - '@logger.factory'
     public: true
+
+  # Single source of truth for "can this user see this media in this
+  # album" when generating media lists (frontend galleries). The file
+  # delivery layer (media_album_s3) remains the authoritative backstop.
+  media_album_av_common.album_media_access:
+    class: Drupal\media_album_av_common\Service\AlbumMediaAccessService
+    public: true

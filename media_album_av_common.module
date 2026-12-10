@@ -213,6 +213,11 @@ function media_album_av_common_file_download($uri) {
   }
   $account = \Drupal::currentUser();
   $source_uri = media_album_av_common_resolve_private_source_uri($uri);
+  \Drupal::logger('media_album_av_common')->debug('file_download private: uri=@uri source=@source uid=@uid', [
+    '@uri' => $uri,
+    '@source' => $source_uri ?? '(null)',
+    '@uid' => $account->id(),
+  ]);
   if ($source_uri === NULL) {
     return NULL;
   }
@@ -223,6 +228,10 @@ function media_album_av_common_file_download($uri) {
     // media: the source may itself be a generated thumbnail.
     $medias = media_album_av_common_medias_for_generated_thumbnail_uri($source_uri);
   }
+  \Drupal::logger('media_album_av_common')->debug('file_download private: @count referencing media(s) for source @source', [
+    '@count' => count($medias),
+    '@source' => $source_uri,
+  ]);
   if ($medias === []) {
     return NULL;
   }
@@ -234,7 +243,13 @@ function media_album_av_common_file_download($uri) {
   foreach ($medias as $media) {
     $album_nodes = media_album_av_common_albums_referencing_media((int) $media->id());
     foreach ($album_nodes as $album) {
-      if ($access_service->canViewMediaInAlbum($media, $album, $account)) {
+      $can_view = $access_service->canViewMediaInAlbum($media, $album, $account);
+      \Drupal::logger('media_album_av_common')->debug('file_download private: media=@mid album=@nid can_view=@can', [
+        '@mid' => $media->id(),
+        '@nid' => $album->id(),
+        '@can' => $can_view ? '1' : '0',
+      ]);
+      if ($can_view) {
         return media_album_av_common_private_download_headers($uri, $source_uri);
       }
     }
@@ -242,6 +257,10 @@ function media_album_av_common_file_download($uri) {
       return media_album_av_common_private_download_headers($uri, $source_uri);
     }
   }
+  \Drupal::logger('media_album_av_common')->debug('file_download private: no granting media/album for uri=@uri uid=@uid (abstain)', [
+    '@uri' => $uri,
+    '@uid' => $account->id(),
+  ]);
   return NULL;
 }
 

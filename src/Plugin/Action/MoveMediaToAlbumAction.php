@@ -23,6 +23,16 @@ use Drupal\Core\Ajax\MessageCommand;
 class MoveMediaToAlbumAction extends BaseAlbumAction {
 
   /**
+   * Source album per media, from the prepared selection (light table nid).
+   *
+   * Lets execute() remove the link from the album the media was
+   * selected in, instead of every album referencing it.
+   *
+   * @var array<int, int>
+   */
+  protected array $sourceAlbumByMedia = [];
+
+  /**
    * {@inheritdoc}
    */
   public function __construct(array $configuration, $plugin_id, $plugin_definition, EntityTypeManagerInterface $entity_type_manager, DirectoryService $taxonomy_service) {
@@ -35,6 +45,14 @@ class MoveMediaToAlbumAction extends BaseAlbumAction {
    *
    */
   public function executeMultiple(array $data) {
+    // Remember each media's source album (prepared items carry nid) so
+    // execute() can remove the source link after a successful move.
+    $this->sourceAlbumByMedia = [];
+    foreach ((array) ($data['selected_items'] ?? []) as $item) {
+      if (is_array($item) && !empty($item['media_id']) && !empty($item['nid']) && (int) $item['nid'] > 0) {
+        $this->sourceAlbumByMedia[(int) $item['media_id']] = (int) $item['nid'];
+      }
+    }
     // No specific order - process as is.
     $skipped = 0;
     $done = 0;
@@ -193,8 +211,70 @@ class MoveMediaToAlbumAction extends BaseAlbumAction {
 
     if ($media_field_found) {
       $this->albumNode->save();
+      // Album-to-album move: now that the media is linked to the target
+      // album, remove its link from the source album (Move only; the
+      // Add subclass keeps every existing link).
+      $this->removeMediaFromSourceAlbums($entity, (int) $this->albumNode->id());
     }
     return 'done';
+  }
+
+  /**
+   * Removes a media's link(s) from its source album(s) after a move.
+   *
+   * Only runs in move mode (`$this->move`, i.e. not for the Add
+   * subclass). The physical file move and its name-conflict handling
+   * already happened earlier in execute() via
+   * DirectoryService::moveMediaFilesToDirectory() (EXISTS_RENAME).
+   * Scope: the album the media was selected from when known
+   * (prepared items carry nid); otherwise every other album
+   * referencing the media. The target album is never touched.
+   *
+   * @param \Drupal\media\MediaInterface $media
+   *   The moved media.
+   * @param int $target_album_id
+   *   Destination album node ID.
+   *
+   * @return int
+   *   Number of source links removed.
+   */
+  protected function removeMediaFromSourceAlbums($media, int $target_album_id): int {
+    if (!$this->move) {
+      return 0;
+    }
+    $media_id = (int) $media->id();
+    $source_nid = $this->sourceAlbumByMedia[$media_id] ?? NULL;
+
+    $query = $this->entityTypeManager->getStorage('node')->getQuery()
+      ->accessCheck(FALSE)
+      ->condition('field_media_album_av_media.target_id', $media_id);
+    if ($source_nid !== NULL) {
+      $query->condition('nid', $source_nid);
+    }
+    else {
+      $query->condition('nid', $target_album_id, '!=');
+    }
+    $removed = 0;
+    foreach ($this->entityTypeManager->getStorage('node')->loadMultiple($query->execute()) as $source_album) {
+      if ((int) $source_album->id() === $target_album_id || !$source_album->hasField('field_media_album_av_media')) {
+        continue;
+      }
+      $before = $source_album->get('field_media_album_av_media')->getValue();
+      $kept = array_values(array_filter(
+        $before,
+        static fn($item) => (int) ($item['target_id'] ?? 0) !== $media_id
+      ));
+      if (count($kept) !== count($before)) {
+        $source_album->set('field_media_album_av_media', $kept);
+        $source_album->save();
+        $removed += count($before) - count($kept);
+        \Drupal::logger('media_drop')->info('Moved media @mid: removed link from source album @nid', [
+          '@mid' => $media_id,
+          '@nid' => $source_album->id(),
+        ]);
+      }
+    }
+    return $removed;
   }
 
   /**

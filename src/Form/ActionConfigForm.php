@@ -380,6 +380,22 @@ class ActionConfigForm extends FormBase {
               'trigger', ['executeActionResponse']
             ));
           }
+          elseif (isset($return['phash_album_id'])) {
+            // Mise en évidence des images similaires (pHash) : les clusters
+            // sont appliqués par le JS de la light table à la réception de
+            // l'événement dédié (même patron que mediaAction/mediaSort).
+            $settings_data['result'] = [
+              'success' => $return['status'] !== 'error',
+              'album_id' => (int) $return['phash_album_id'],
+              'clusters' => $return['phash_clusters'] ?? [],
+              'message' => $return['phash_message'] ?? '',
+            ];
+            $response->addCommand(new SettingsCommand(['mediaPhashHighlight' => $settings_data], TRUE));
+            $response->addCommand(new InvokeCommand(
+              '.media-light-table-execute-action[data-album-grp="' . $album_grp . '"]',
+              'trigger', ['phashHighlightResponse']
+            ));
+          }
 
           // Fermer la modal EN DERNIER après tous les triggers et settings.
           $response->addCommand(new CloseModalDialogCommand());
@@ -464,11 +480,77 @@ class ActionConfigForm extends FormBase {
 
       break;
 
+      case 'media_album_av_phash_highlight_similar':
+        return $this->doHighlightSimilarImages($action_id, $values, $response, $action_manager);
+
+      break;
+
       default:
         $response['status'] = 'error';
         $response['response'][] = new MessageCommand($this->t('Unknown action.'), NULL, ['type' => 'error']);
     }
     return $response;
+  }
+
+  /**
+   * Met en évidence les images similaires de l'album des médias sélectionnés.
+   *
+   * L'album est porté par chaque item sélectionné (nid du groupe light
+   * table) ; tous ceux d'un même groupe partagent le même album. Le
+   * plugin retourne les clusters, transmis au JS par submitFormAjax().
+   */
+  private function doHighlightSimilarImages($action_id, $values, $response, $action_manager) {
+    $data = json_decode($values['prepared_data'] ?? '[]', TRUE);
+
+    if (empty($data['selected_items'])) {
+      $response['response'][] = new MessageCommand(
+        $this->t('No media selected.'),
+        NULL,
+        ['type' => 'warning']
+      );
+      $response['status'] = 'warning';
+      return $response;
+    }
+
+    $entities = [];
+    $album_id = NULL;
+    foreach ($data['selected_items'] as $item) {
+      if (!empty($item['media_id'])) {
+        $media = $this->entityTypeManager
+          ->getStorage('media')
+          ->load($item['media_id']);
+        if ($media) {
+          $entities[$media->id()] = $media;
+        }
+      }
+      if (empty($album_id) && !empty($item['nid'])) {
+        $album_id = (int) $item['nid'];
+      }
+    }
+
+    if (empty($entities)) {
+      $response['response'][] = new MessageCommand(
+        $this->t('No valid media found to process.'),
+        NULL,
+        ['type' => 'warning']
+      );
+      $response['status'] = 'warning';
+      return $response;
+    }
+
+    $action = $action_manager->createInstance($action_id, [
+      'album_id' => $album_id,
+      'threshold' => isset($values['threshold']) && is_numeric($values['threshold'])
+        ? max(0, min(64, (int) $values['threshold']))
+        : NULL,
+      'compute_missing' => (bool) ($values['compute_missing'] ?? TRUE),
+    ]);
+
+    return $action->executeMultiple([
+      'album_id' => $album_id,
+      'entities' => $entities,
+      'selected_items' => $data['selected_items'],
+    ]);
   }
 
   /**

@@ -103,3 +103,14 @@ services:
   media_album_av_common.album_media_access:
     class: Drupal\media_album_av_common\Service\AlbumMediaAccessService
     public: true
+
+  # Pure placement policy for derivatives/generated thumbnails (local
+  # private:// vs albumav:// S3), without any S3 dependency. Consumers
+  # compute a URI here, then read/write it through the standard stream
+  # wrapper layer for that scheme.
+  media_album_av_common.derivative_placement:
+    class: Drupal\media_album_av_common\Service\DerivativePlacementService
+    arguments:
+      - '@media_album_av_common.album_storage_resolver'
+      - '@media_album_av_common.album_lookup'
+    public: true

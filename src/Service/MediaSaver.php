@@ -589,8 +589,13 @@ class MediaSaver {
 
   /**
    * Codecs lisibles nativement par les navigateurs (sans ré-encodage).
+   *
+   * HEVC/H.265 volontairement exclus : Chrome et Firefox ne le décodent
+   * pas en <video> (écran noir malgré une lecture qui démarre) ; seul
+   * Safari le gère. Le déclarer lisible classait les vidéos HEVC
+   * « conformes » alors qu'elles sont invisibles en galerie.
    */
-  const BROWSER_VIDEO_CODECS = ['h264', 'avc', 'hevc', 'h265', 'vp9', 'av1'];
+  const BROWSER_VIDEO_CODECS = ['h264', 'avc', 'vp9', 'av1'];
 
   /**
    * Conteneurs lisibles nativement par les navigateurs.

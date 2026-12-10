@@ -192,3 +192,214 @@ function media_album_av_common_page_attachments(array &$attachments): void {
   // Jeton lié à la session : ne pas le mettre en cache pour un autre user.
   $attachments['#cache']['contexts'][] = 'session';
 }
+
+/**
+ * Implements hook_file_download().
+ *
+ * Grants access to private:// album files and their derivatives without
+ * depending on media_album_s3: originals (e.g. a light-table zoom URL),
+ * image-style derivatives of private originals, and generated video
+ * thumbnails. The verdict comes from the shared
+ * media_album_av_common.album_media_access service (album node →
+ * per-link restrictions → media), so list generation and delivery
+ * cannot disagree. albumav:// URIs stay with media_album_s3's hook.
+ *
+ * Returns headers to grant, NULL to abstain (core denies by default
+ * when no hook grants; never veto another module's grant with -1).
+ */
+function media_album_av_common_file_download($uri) {
+  if (\Drupal\Core\StreamWrapper\StreamWrapperManager::getScheme($uri) !== 'private') {
+    return NULL;
+  }
+  $account = \Drupal::currentUser();
+  $source_uri = media_album_av_common_resolve_private_source_uri($uri);
+  if ($source_uri === NULL) {
+    return NULL;
+  }
+
+  $medias = media_album_av_common_medias_for_private_uri($source_uri);
+  if ($medias === [] && $source_uri !== $uri) {
+    // Style derivative whose source resolution found no referencing
+    // media: the source may itself be a generated thumbnail.
+    $medias = media_album_av_common_medias_for_generated_thumbnail_uri($source_uri);
+  }
+  if ($medias === []) {
+    return NULL;
+  }
+
+  if (!\Drupal::hasService('media_album_av_common.album_media_access')) {
+    return NULL;
+  }
+  $access_service = \Drupal::service('media_album_av_common.album_media_access');
+  foreach ($medias as $media) {
+    $album_nodes = media_album_av_common_albums_referencing_media((int) $media->id());
+    foreach ($album_nodes as $album) {
+      if ($access_service->canViewMediaInAlbum($media, $album, $account)) {
+        return media_album_av_common_private_download_headers($uri, $source_uri);
+      }
+    }
+    if ($album_nodes === [] && $media->access('view', $account)) {
+      return media_album_av_common_private_download_headers($uri, $source_uri);
+    }
+  }
+  return NULL;
+}
+
+/**
+ * Resolves a private:// derivative URI to its source URI.
+ *
+ * Mirrors the styles/{style}/{scheme}/{path} layout (with an optional
+ * albumav_thumbnails/ or thumbnails/ prefix). Returns the URI itself
+ * for originals, NULL for albumav:// sources (handled by media_album_s3)
+ * or unsafe targets.
+ */
+function media_album_av_common_resolve_private_source_uri(string $uri): ?string {
+  $target = \Drupal\Core\StreamWrapper\StreamWrapperManager::getTarget($uri);
+  if ($target === FALSE || $target === '') {
+    return NULL;
+  }
+  $parts = explode('/', trim($target, '/'));
+  if (in_array('..', $parts, TRUE)) {
+    return NULL;
+  }
+  $offset = in_array($parts[0] ?? '', ['albumav_thumbnails', 'thumbnails'], TRUE) ? 1 : 0;
+  if (($parts[$offset] ?? '') !== 'styles') {
+    return $uri;
+  }
+  $source_scheme = $parts[$offset + 2] ?? '';
+  if ($source_scheme !== 'private') {
+    return NULL;
+  }
+  $source_target = implode('/', array_slice($parts, $offset + 3));
+  return $source_target === '' ? NULL : 'private://' . $source_target;
+}
+
+/**
+ * Headers granting a private download (same shape as core/s3 hooks).
+ */
+function media_album_av_common_private_download_headers(string $uri, string $source_uri): array {
+  $guesser = \Drupal::service('file.mime_type.guesser');
+  return [
+    'Content-Type' => $guesser->guessMimeType($uri) ?: $guesser->guessMimeType($source_uri) ?: 'application/octet-stream',
+    'Cache-Control' => 'private, max-age=0, must-revalidate',
+    'X-Robots-Tag' => 'noindex, nofollow',
+  ];
+}
+
+/**
+ * Media entities whose file/image field references the file at $uri.
+ */
+function media_album_av_common_medias_for_private_uri(string $uri): array {
+  $files = \Drupal::entityTypeManager()->getStorage('file')->loadByProperties(['uri' => $uri]);
+  $file = $files ? reset($files) : NULL;
+  return media_album_av_common_medias_referencing_file($file ? (int) $file->id() : 0);
+}
+
+/**
+ * Media entities referencing a file ID in any media file/image field.
+ */
+function media_album_av_common_medias_referencing_file(int $fid): array {
+  if ($fid <= 0) {
+    return [];
+  }
+  $field_manager = \Drupal::service('entity_field.manager');
+  $field_names = ['thumbnail'];
+  foreach (['file', 'image'] as $type) {
+    $map = $field_manager->getFieldMapByFieldType($type);
+    $field_names = array_merge($field_names, array_keys($map['media'] ?? []));
+  }
+  $found = [];
+  foreach (array_unique($field_names) as $field_name) {
+    try {
+      $mids = \Drupal::entityTypeManager()->getStorage('media')->getQuery()
+        ->accessCheck(FALSE)
+        ->condition($field_name . '.target_id', $fid)
+        ->range(0, 50)
+        ->execute();
+    }
+    catch (\Throwable) {
+      continue;
+    }
+    foreach (\Drupal::entityTypeManager()->getStorage('media')->loadMultiple($mids) as $media) {
+      $found[$media->id()] = $media;
+    }
+  }
+  return array_values($found);
+}
+
+/**
+ * Medias producing a generated video thumbnail identified by URI alone.
+ *
+ * Candidates are the source files sitting in the mirrored directory;
+ * a candidate matches when the placement service computes the requested
+ * thumbnail URI for it (scheme/prefix variants normalized).
+ */
+function media_album_av_common_medias_for_generated_thumbnail_uri(string $uri): array {
+  if (!\Drupal::hasService('media_album_av_common.derivative_placement')) {
+    return [];
+  }
+  $target = trim((string) \Drupal\Core\StreamWrapper\StreamWrapperManager::getTarget($uri), '/');
+  $parts = explode('/', $target);
+  $offset = in_array($parts[0] ?? '', ['albumav_thumbnails', 'thumbnails'], TRUE) ? 1 : 0;
+  if (($parts[$offset] ?? '') !== 'video') {
+    return [];
+  }
+  $relative = implode('/', array_slice($parts, $offset + 1));
+  $directory = trim((string) pathinfo($relative, PATHINFO_DIRNAME), '/');
+  $directory = ($directory === '' || $directory === '.') ? '' : $directory . '/';
+  $normalize = static function (string $u): string {
+    $t = trim((string) \Drupal\Core\StreamWrapper\StreamWrapperManager::getTarget($u), '/');
+    foreach (['albumav_thumbnails/', 'thumbnails/'] as $prefix) {
+      if (str_starts_with($t, $prefix)) {
+        return substr($t, strlen($prefix));
+      }
+    }
+    return $t;
+  };
+  $placement = \Drupal::service('media_album_av_common.derivative_placement');
+  $found = [];
+  foreach (['private', 'albumav'] as $scheme) {
+    try {
+      $fids = \Drupal::entityTypeManager()->getStorage('file')->getQuery()
+        ->accessCheck(FALSE)
+        ->condition('uri', $scheme . '://' . $directory, 'STARTS_WITH')
+        ->range(0, 200)
+        ->execute();
+    }
+    catch (\Throwable) {
+      continue;
+    }
+    foreach (\Drupal::entityTypeManager()->getStorage('file')->loadMultiple($fids) as $candidate) {
+      try {
+        $computed = $placement->getVideoThumbnailUri($candidate->getFileUri());
+      }
+      catch (\Throwable) {
+        continue;
+      }
+      if ($normalize($computed) !== $normalize($uri)) {
+        continue;
+      }
+      foreach (media_album_av_common_medias_referencing_file((int) $candidate->id()) as $media) {
+        $found[$media->id()] = $media;
+      }
+    }
+  }
+  return array_values($found);
+}
+
+/**
+ * Album nodes referencing a media (via field_media_album_av_media).
+ */
+function media_album_av_common_albums_referencing_media(int $mid): array {
+  try {
+    $nids = \Drupal::entityTypeManager()->getStorage('node')->getQuery()
+      ->accessCheck(FALSE)
+      ->condition('type', 'media_album_av')
+      ->condition('field_media_album_av_media.target_id', $mid)
+      ->execute();
+  }
+  catch (\Throwable) {
+    return [];
+  }
+  return $nids ? array_values(\Drupal::entityTypeManager()->getStorage('node')->loadMultiple($nids)) : [];
+}

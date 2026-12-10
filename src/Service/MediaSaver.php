@@ -844,6 +844,9 @@ class MediaSaver {
   public static function streamSample(string $uri, string $dest_path, int $max_bytes): int|false {
     if (\Drupal::service('stream_wrapper_manager')->getScheme($uri) === 'albumav') {
       try {
+        if (!\Drupal::hasService('media_album_s3.presigned_url_generator')) {
+          return FALSE;
+        }
         $files = \Drupal::entityTypeManager()->getStorage('file')->loadByProperties(['uri' => $uri]);
         $file = $files ? reset($files) : NULL;
         if ($file) {
@@ -936,6 +939,9 @@ class MediaSaver {
     // qu'un téléchargement complet silencieux.
     if (\Drupal::service('stream_wrapper_manager')->getScheme($uri) === 'albumav') {
       try {
+        if (!\Drupal::hasService('media_album_s3.presigned_url_generator')) {
+          return FALSE;
+        }
         $files = \Drupal::entityTypeManager()->getStorage('file')->loadByProperties(['uri' => $uri]);
         $file = $files ? reset($files) : NULL;
         if ($file) {

@@ -100,6 +100,56 @@ class SetAlbumAccessAction extends BaseAlbumAction {
       ];
     }
 
+    // Preload the rights currently stored on the album->media links so
+    // reopening the dialog shows what is actually applied (instead of
+    // always-empty defaults). Only when every selected medium in this
+    // album shares the same values, and only as defaults. When the
+    // selection is heterogeneous, nothing is preloaded (checkboxes have
+    // no indeterminate state) — warn instead, and default to "add" so
+    // an accidental OK cannot wipe differing roles via "replace".
+    $mixed_roles = FALSE;
+    $mixed_gallery = FALSE;
+    if ($album_id && !empty($this->mediaEntities)
+      && (empty($this->configuration['allowed_roles']) || ($this->configuration['in_album_gallery'] ?? NULL) === NULL)) {
+      $preload_album = $this->entityTypeManager->getStorage('node')->load((int) $album_id);
+      if ($preload_album && $preload_album->hasField('field_media_album_av_media')) {
+        $selected_mids = array_map('intval', array_keys($this->mediaEntities));
+        $role_sets = [];
+        $gallery_values = [];
+        foreach ($preload_album->get('field_media_album_av_media') as $link_item) {
+          if (!in_array((int) ($link_item->target_id ?? 0), $selected_mids, TRUE)) {
+            continue;
+          }
+          $roles = method_exists($link_item, 'getAllowedRoles') ? $link_item->getAllowedRoles() : [];
+          sort($roles);
+          $role_sets[implode(',', $roles)] = array_values($roles);
+          if (method_exists($link_item, 'isInAlbumGallery')) {
+            $gallery_values[$link_item->isInAlbumGallery() ? '1' : '0'] = TRUE;
+          }
+        }
+        if (count($role_sets) === 1 && empty($this->configuration['allowed_roles'])) {
+          $this->configuration['allowed_roles'] = reset($role_sets);
+        }
+        $mixed_roles = count($role_sets) > 1;
+        if (count($gallery_values) === 1 && ($this->configuration['in_album_gallery'] ?? NULL) === NULL) {
+          $this->configuration['in_album_gallery'] = (int) array_key_first($gallery_values);
+        }
+        $mixed_gallery = count($gallery_values) > 1;
+      }
+    }
+
+    if ($mixed_roles || $mixed_gallery) {
+      $warning = '<div class="messages messages--warning">';
+      if ($mixed_roles) {
+        $warning .= $this->t('The selected media do not all have the same access roles in this album. <strong>Replace</strong> will set the same roles on every selected medium; <strong>Add</strong> and <strong>Remove</strong> preserve each medium\'s existing roles. The mode defaults to "Add" for safety.') . ' ';
+      }
+      if ($mixed_gallery) {
+        $warning .= $this->t('Gallery visibility also differs between the selected media; it stays unchanged unless you pick an option below.');
+      }
+      $warning .= '</div>';
+      $form['mixed_rights_warning'] = ['#markup' => $warning];
+    }
+
     $roles = Role::loadMultiple();
     unset($roles['anonymous'], $roles['authenticated']);
     $options = [];
@@ -115,7 +165,12 @@ class SetAlbumAccessAction extends BaseAlbumAction {
         'add' => $this->t('Add these roles to existing ones'),
         'remove' => $this->t('Remove these roles from existing ones'),
       ],
-      '#default_value' => $this->configuration['mode'] ?? 'replace',
+      // Heterogeneous selection: default to "add" (preserves each
+      // medium's roles) instead of "replace" (uniformizes, possibly
+      // wiping differing roles with an empty checkbox set).
+      '#default_value' => ($mixed_roles && (($this->configuration['mode'] ?? 'replace') === 'replace'))
+        ? 'add'
+        : ($this->configuration['mode'] ?? 'replace'),
       '#required' => TRUE,
     ];
 
@@ -208,17 +263,26 @@ class SetAlbumAccessAction extends BaseAlbumAction {
     if (empty($selected) && !empty($data['entities'])) {
       $selected = array_keys($data['entities']);
     }
-    // MediaActionService passes media IDs; VBO passes entities.
+    // Media IDs come from the entity objects themselves when available:
+    // entity lists may be numerically indexed (0, 1, 2…), in which case
+    // their keys are NOT media IDs (this silently updated nothing).
     $mids = [];
-    foreach ((array) $selected as $key => $value) {
-      if (is_object($value) && method_exists($value, 'id')) {
-        $mids[] = (int) $value->id();
+    foreach ((array) ($data['entities'] ?? []) as $entity) {
+      if (is_object($entity) && method_exists($entity, 'id')) {
+        $mids[] = (int) $entity->id();
       }
-      elseif (is_numeric($value)) {
-        $mids[] = (int) $value;
-      }
-      elseif (is_numeric($key)) {
-        $mids[] = (int) $key;
+    }
+    if ($mids === []) {
+      foreach ((array) $selected as $key => $value) {
+        if (is_object($value) && method_exists($value, 'id')) {
+          $mids[] = (int) $value->id();
+        }
+        elseif (is_numeric($value)) {
+          $mids[] = (int) $value;
+        }
+        elseif (is_numeric($key)) {
+          $mids[] = (int) $key;
+        }
       }
     }
     $mids = array_values(array_unique(array_filter($mids)));

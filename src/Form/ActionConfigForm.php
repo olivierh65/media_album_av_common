@@ -576,7 +576,10 @@ class ActionConfigForm extends FormBase {
           ->getStorage('media')
           ->load($item['media_id']);
         if ($media) {
-          $entities[] = $media;
+          // Keyed by media ID: SetAlbumAccessAction::executeMultiple()
+          // derives the target IDs from the entity keys. A plain list
+          // (0, 1, 2…) made it update media 0/1/2 — i.e. none.
+          $entities[$media->id()] = $media;
         }
       }
       // L'album est porté par chaque item (nid du groupe light table).

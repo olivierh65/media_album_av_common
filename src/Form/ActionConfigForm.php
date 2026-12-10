@@ -847,6 +847,9 @@ class ActionConfigForm extends FormBase {
     $result = $action->executeMultiple([
       'album_id' => $album_id,
       'entities' => $entities,
+      // Carries each media's source album (nid) so a move can remove
+      // the source link after adding the target one.
+      'selected_items' => $data['selected_items'] ?? [],
     ]);
 
     return $result;

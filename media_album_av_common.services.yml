@@ -69,6 +69,20 @@ services:
       - '@file.repository'
       - '@logger.factory'
 
+  # Shared HTTP upload transport (single/chunked collection, MIME guessing,
+  # path sanitisation, duplicate check). Used by media_drop's deposit page
+  # and by the album light-table direct upload; persistence itself stays
+  # with MediaSaver above.
+  media_album_av_common.media_upload:
+    class: Drupal\media_album_av_common\Service\MediaUploadService
+    arguments:
+      - '@entity_type.manager'
+      - '@file_system'
+      - '@media_album_av_common.media_saver'
+      - '@file.mime_type.guesser'
+      - '@logger.factory'
+    public: true
+
   media_album_av_common.album_media_manager:
     class: Drupal\media_album_av_common\Service\AlbumMediaManager
     arguments:
@@ -113,4 +127,25 @@ services:
     arguments:
       - '@media_album_av_common.album_storage_resolver'
       - '@media_album_av_common.album_lookup'
+    public: true
+
+  # Editable media fields of an album, grouped by designation (step-2
+  # logic extracted from BaseAlbumAction). Used by the action step-2
+  # forms and by the light-table album upload attributes form.
+  media_album_av_common.album_editable_fields:
+    class: Drupal\media_album_av_common\Service\AlbumEditableFieldsService
+    arguments:
+      - '@entity_type.manager'
+      - '@config.factory'
+      - '@messenger'
+    public: true
+
+  # Per-file upload progress phases (receiving, hashing, creating,
+  # attaching...), polled by the shared Dropzone factory while an
+  # upload is in flight. Written by the upload controllers, read-only
+  # for the browser; entries expire after one hour.
+  media_album_av_common.upload_progress:
+    class: Drupal\media_album_av_common\Service\UploadProgressService
+    arguments:
+      - '@keyvalue.expirable'
     public: true

@@ -149,6 +149,51 @@ class MediaSaver {
   }
 
   /**
+   * Computes the perceptual hash (pHash) of a LOCAL image file, if wanted.
+   *
+   * Shared by every upload entry point (Media Drop deposit page, light
+   * table album upload) so the fingerprint can be calculated while the
+   * file is still the local temporary upload — no re-download from the
+   * target storage later. Delegates to the optional
+   * media_album_av_phash submodule service and checks that the target
+   * bundle actually carries the fingerprint field.
+   *
+   * @param string|null $local_path
+   *   Local readable image path (assembled upload temp file).
+   * @param string $bundle
+   *   Target media bundle.
+   *
+   * @return string|null
+   *   16-char hex fingerprint, or NULL when not computable/applicable.
+   */
+  public function computePhashForLocalFile(?string $local_path, string $bundle): ?string {
+    if (!$local_path || !is_file($local_path)) {
+      return NULL;
+    }
+    try {
+      if (!\Drupal::moduleHandler()->moduleExists('media_album_av_phash')
+        || !\Drupal::hasService('media_album_av_phash.hash')) {
+        return NULL;
+      }
+      $definitions = \Drupal::service('entity_field.manager')
+        ->getFieldDefinitions('media', $bundle);
+      if (!isset($definitions['field_media_album_av_phash'])) {
+        return NULL;
+      }
+      $hash = \Drupal::service('media_album_av_phash.hash')->hashLocalFile($local_path);
+      return is_string($hash) && $hash !== '' ? strtolower($hash) : NULL;
+    }
+    catch (\Throwable $e) {
+      $this->albumLog('warning', 'pHash computation failed for @path (@bundle): @msg.', [
+        '@path' => $local_path,
+        '@bundle' => $bundle,
+        '@msg' => $e->getMessage(),
+      ]);
+      return NULL;
+    }
+  }
+
+  /**
    * Loads a File entity by URI.
    *
    * @param string $uri

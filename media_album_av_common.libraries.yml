@@ -77,3 +77,32 @@ image-throttle:
     js/image-throttle.js: {}
   dependencies:
     - core/drupal
+
+# Dropzone.js (CDN) - canonical definition, shared by media_drop and the
+# light-table album upload. media_drop/dropzone now depends on this one.
+dropzone:
+  version: 5.9.3
+  css:
+    theme:
+      https://cdnjs.cloudflare.com/ajax/libs/dropzone/5.9.3/min/dropzone.min.css: { type: external, minified: true }
+  js:
+    https://cdnjs.cloudflare.com/ajax/libs/dropzone/5.9.3/min/dropzone.min.js: { type: external, minified: true }
+  dependencies:
+    - core/jquery
+
+# Shared upload transport helpers (folder drops, relative paths, Dropzone
+# creation defaults). See Drupal.MediaUploadDropzone.
+media_upload_dropzone:
+  version: 1.x
+  css:
+    theme:
+      css/media-upload-dropzone.css: {}
+  js:
+    js/media-upload-dropzone.js: {}
+  dependencies:
+    - core/jquery
+    - core/drupal
+    - core/once
+    - core/drupalSettings
+    - core/drupal.announce
+    - media_album_av_common/dropzone

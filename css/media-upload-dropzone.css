@@ -1,0 +1,318 @@
+/**
+ * @file
+ * Shared Dropzone preview styling (animated previews, status marks,
+ * progress bar, retry/abort buttons, clear-completed button).
+ *
+ * Extracted verbatim from media_drop's media-drop-upload.css so the
+ * deposit page and the light-table album upload render identical
+ * previews. Selectors stay unscoped, as before.
+ */
+
+/* Dropzone file preview styling */
+.dz-preview {
+  position: relative;
+  margin: 1rem 0;
+  background: #fff;
+  border: 3px solid #ddd;
+  border-radius: 0.3rem;
+  padding: 0.75rem;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  transition: all 0.3s ease;
+  box-sizing: border-box;
+  overflow: visible;
+}
+
+.dz-preview.dz-success {
+  border-color: #4CAF50 !important;
+  background-color: #f1f8f4 !important;
+  box-shadow: inset 0 0 0 3px #4CAF50, 0 0 8px rgba(76, 175, 80, 0.4) !important;
+}
+
+.dz-preview.dz-error {
+  border-color: #F44336 !important;
+  background-color: #fdeeed !important;
+  box-shadow: inset 0 0 0 3px #F44336, 0 0 8px rgba(244, 67, 54, 0.4) !important;
+}
+
+.dz-preview.dz-duplicate {
+  border-color: #FF9800 !important;
+  background-color: #fff3e0 !important;
+  box-shadow: inset 0 0 0 3px #FF9800, 0 0 8px rgba(255, 152, 0, 0.4) !important;
+}
+
+.dz-preview.dz-uploading {
+  border-color: #0087F7 !important;
+  background-color: #f0f7ff !important;
+  box-shadow: inset 0 0 0 3px #0087F7, 0 0 8px rgba(0, 135, 247, 0.4) !important;
+}
+
+.dz-image {
+  flex-shrink: 0;
+  width: 4rem;
+  height: 4rem;
+  border-radius: 0.25rem;
+  overflow: hidden;
+  background: #f0f0f0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dz-image img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: cover;
+}
+
+.dz-details {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.dz-filename {
+  font-weight: bold;
+  margin-bottom: 0.25rem;
+  word-break: break-word;
+  font-size: 0.9rem;
+}
+
+.dz-filename span {
+  color: #333;
+}
+
+.dz-size {
+  font-size: 0.8rem;
+  color: #999;
+  margin-bottom: 0.25rem;
+}
+
+.dz-status-indicator {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.85rem;
+  margin: 0.25rem 0;
+  font-weight: 600;
+}
+
+.dz-status-icon {
+  display: none;
+}
+
+.dz-status-text {
+  display: inline-block;
+  padding: 0.25rem 0.5rem;
+  border-radius: 0.2rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.dz-preview.dz-success .dz-status-text {
+  background: #4CAF50;
+  color: #fff;
+}
+
+.dz-preview.dz-error .dz-status-text {
+  background: #F44336;
+  color: #fff;
+}
+
+.dz-preview.dz-duplicate .dz-status-text {
+  background: #FF9800;
+  color: #fff;
+}
+
+.dz-preview.dz-uploading .dz-status-text {
+  background: #0087F7;
+  color: #fff;
+}
+
+.dz-progress {
+  display: none !important;
+  height: 0.5rem;
+  background: #f0f0f0;
+  border: 1px solid #ddd;
+  border-radius: 0.25rem;
+  overflow: hidden;
+  margin-top: 0.5rem;
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.1);
+}
+
+.dz-preview.dz-uploading .dz-progress {
+  display: block !important;
+}
+
+.dz-upload {
+  display: block;
+  height: 100%;
+  background: #0087F7;
+  border-radius: 0.15rem;
+  width: 0%;
+  transition: width 0.3s linear;
+  box-shadow: 0 1px 2px rgba(0, 135, 247, 0.3);
+}
+
+.dz-error-message {
+  display: none;
+  color: #666;
+  font-size: 0.75rem;
+  margin-top: 0.25rem;
+  word-break: break-word;
+  order: 10;
+  flex-basis: 100%;
+}
+
+.dz-preview.dz-error .dz-error-message {
+  display: block;
+}
+
+.dz-preview.dz-duplicate .dz-error-message {
+  display: block;
+}
+
+.dz-success-mark,
+.dz-error-mark,
+.dz-warning-mark {
+  display: none !important;
+  position: absolute;
+  top: 2px !important;
+  right: 2px !important;
+  width: 24px !important;
+  height: 24px !important;
+  z-index: 20 !important;
+}
+
+.dz-preview.dz-success .dz-success-mark {
+  display: block !important;
+  animation: scaleIn 0.3s ease;
+}
+
+.dz-preview.dz-error .dz-error-mark {
+  display: block !important;
+  animation: scaleIn 0.3s ease;
+}
+
+.dz-preview.dz-duplicate .dz-warning-mark {
+  display: block !important;
+  animation: scaleIn 0.3s ease;
+}
+
+@keyframes scaleIn {
+  from {
+    transform: scale(0);
+    opacity: 0;
+  }
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+.icon {
+  width: 100%;
+  height: 100%;
+}
+
+.dz-action-buttons {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  flex-shrink: 0;
+  position: relative;
+  z-index: 100;
+}
+
+.dz-retry-button,
+.dz-abort-button,
+.dz-remove {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.375rem 0.625rem;
+  font-size: 0.8rem;
+  white-space: nowrap;
+  border: none;
+  border-radius: 0.25rem;
+  cursor: pointer;
+  transition: all 0.3s ease;
+  text-decoration: none;
+  line-height: 1;
+  position: relative;
+  z-index: 101;
+}
+
+.dz-retry-button {
+  background: #0087F7;
+  color: #fff;
+  border: 1px solid #0087F7;
+}
+
+.dz-retry-button:hover {
+  background: #0066cc;
+  border-color: #0066cc;
+}
+
+.dz-abort-button {
+  background: #dc3545;
+  color: #fff;
+  border: 1px solid #dc3545;
+}
+
+.dz-abort-button:hover {
+  background: #c82333;
+  border-color: #c82333;
+}
+
+.retry-icon {
+  font-size: 1rem;
+  display: inline-block;
+  transform: scaleX(-1);
+}
+
+.dz-remove {
+  background: #dc3545;
+  color: #fff;
+  border: 1px solid #dc3545;
+}
+
+.dz-remove:hover {
+  background: #c82333;
+  border-color: #c82333;
+}
+
+.dz-retry-button.dz-hidden {
+  display: none !important;
+}
+
+.dz-abort-button.dz-hidden {
+  display: none !important;
+}
+
+.dz-remove.dz-hidden {
+  display: none !important;
+}
+
+/* Clear success button */
+.dz-clear-success-button {
+  display: block !important;
+  margin-top: 1rem !important;
+  background: #4CAF50 !important;
+  color: #fff !important;
+  padding: 0.5rem 1rem !important;
+  border: 1px solid #4CAF50 !important;
+  border-radius: 0.25rem !important;
+  cursor: pointer !important;
+  font-size: 0.875rem !important;
+  line-height: 1.2 !important;
+  white-space: normal !important;
+}
+
+.dz-clear-success-button:hover {
+  background: #45a049 !important;
+  border-color: #45a049 !important;
+}

@@ -96,3 +96,11 @@ media_album_av_common.action_form:
   requirements:
     _permission: 'access content'
   methods: [POST, GET]
+
+media_album_av_common.taxonomy_autocomplete:
+  path: '/media-album-av-common/taxonomy-autocomplete/{vocabularies}'
+  defaults:
+    _controller: '\Drupal\media_album_av_common\Controller\TaxonomyAutocompleteController::autocomplete'
+  requirements:
+    _access: 'TRUE'
+  methods: [GET]

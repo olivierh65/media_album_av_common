@@ -87,7 +87,9 @@ class TaxonomyHierarchyProvider {
         $pool[] = [
           'field_id' => $field_name,
           'prefixed_field' => $source . ':' . $field_name,
-          'label' => ($cfg['label'] ?? $field_name) . ($source === 'media' ? ' (Media)' : ' (Album)'),
+          // "[A] " (album/node) or "[M] " (media) prefix, so mixed selects
+          // (grouping levels) tell the source of each field at a glance.
+          'label' => ($source === 'media' ? '[M] ' : '[A] ') . ($cfg['label'] ?? $field_name),
           'source' => $source,
           'type' => $cfg['type'] ?? '',
           'is_taxonomy' => $is_taxonomy,
@@ -95,7 +97,13 @@ class TaxonomyHierarchyProvider {
         ];
       }
     }
-    usort($pool, fn($a, $b) => strcasecmp($a['label'], $b['label']));
+    // Grouped by source (album fields first, then media fields), then
+    // alphabetical by label within each group.
+    usort($pool, function ($a, $b) {
+      $source_order = ['node' => 0, 'media' => 1];
+      $cmp = ($source_order[$a['source']] ?? 2) <=> ($source_order[$b['source']] ?? 2);
+      return $cmp !== 0 ? $cmp : strcasecmp($a['label'], $b['label']);
+    });
     return $pool;
   }
 
@@ -531,8 +539,7 @@ class TaxonomyHierarchyProvider {
     }
     catch (\Throwable) {
     }
-    $suffix = $source === 'media' ? ' (Media)' : ' (Album)';
-    return $label . $suffix;
+    return ($source === 'media' ? '[M] ' : '[A] ') . $label;
   }
 
   /**

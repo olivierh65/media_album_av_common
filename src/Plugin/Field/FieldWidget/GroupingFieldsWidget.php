@@ -112,7 +112,7 @@ class GroupingFieldsWidget extends WidgetBase implements ContainerFactoryPluginI
     $default_caption_field =
       \Drupal::config('media_album_av.settings')->get('caption_field')
       ?? 'field_media_album_av_description';
-    $selected_caption_field = $this->captionFieldsProvider->resolveCaptionFieldKey($caption_field_options, $default_caption_field);
+    $selected_caption_field = $this->captionFieldsProvider->resolveCaptionFieldKey($caption_field_options, $default_caption_field, CaptionFieldsProvider::SOURCE_ALBUM);
     $selected_media_caption_field = '';
 
     foreach ($items as $item) {
@@ -122,7 +122,7 @@ class GroupingFieldsWidget extends WidgetBase implements ContainerFactoryPluginI
       $config_data = json_decode($item->value, TRUE);
       if (!empty($config_data['caption_field'])) {
         // Accept new format (type|name) or legacy (name only).
-        $resolved = $this->captionFieldsProvider->resolveCaptionFieldKey($caption_field_options, $config_data['caption_field']);
+        $resolved = $this->captionFieldsProvider->resolveCaptionFieldKey($caption_field_options, $config_data['caption_field'], CaptionFieldsProvider::SOURCE_ALBUM);
         if ($resolved !== '') {
           $selected_caption_field = $resolved;
         }
@@ -130,7 +130,7 @@ class GroupingFieldsWidget extends WidgetBase implements ContainerFactoryPluginI
 
       if (!empty($config_data['media_caption_field'])) {
         // Accept new format (type|name) or legacy (name only).
-        $resolved_media = $this->captionFieldsProvider->resolveCaptionFieldKey($media_caption_field_options, $config_data['media_caption_field']);
+        $resolved_media = $this->captionFieldsProvider->resolveCaptionFieldKey($media_caption_field_options, $config_data['media_caption_field'], CaptionFieldsProvider::SOURCE_MEDIA);
         if ($resolved_media !== '') {
           $selected_media_caption_field = $resolved_media;
         }
@@ -144,7 +144,7 @@ class GroupingFieldsWidget extends WidgetBase implements ContainerFactoryPluginI
       '#default_value' => isset($caption_field_options[$selected_caption_field])
         ? $selected_caption_field
         : '',
-      '#description' => $this->t('Select the node field used as caption for the cover image only.'),
+      '#description' => $this->t('Select the field used as caption for the cover image only: an album field ([A]) or a field of the cover media ([M]).'),
     ];
 
     $element['media_caption_field'] = [
@@ -154,7 +154,7 @@ class GroupingFieldsWidget extends WidgetBase implements ContainerFactoryPluginI
       '#default_value' => isset($media_caption_field_options[$selected_media_caption_field])
         ? $selected_media_caption_field
         : '',
-      '#description' => $this->t('Select the media field used as caption for album medias.'),
+      '#description' => $this->t('Select the field used as caption for album medias: a media field ([M]) or an album field ([A]).'),
     ];
 
     $element['grouping_fieldset'] = [

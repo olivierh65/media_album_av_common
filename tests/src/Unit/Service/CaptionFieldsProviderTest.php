@@ -3,6 +3,8 @@
 namespace Drupal\Tests\media_album_av_common\Unit\Service;
 
 use Drupal\Core\Entity\EntityFieldManagerInterface;
+use Drupal\Core\Entity\EntityInterface;
+use Drupal\Core\Entity\FieldableEntityInterface;
 use Drupal\Core\Field\FieldDefinitionInterface;
 use Drupal\Core\Logger\LoggerChannelFactoryInterface;
 use Drupal\Core\Logger\LoggerChannelInterface;
@@ -67,12 +69,17 @@ class CaptionFieldsProviderTest extends UnitTestCase {
       'media' => ['photo' => $this->mediaFields()],
     ]);
 
-    // Labels are prefixed "[M] " (media) and sorted alphabetically.
-    $this->assertSame([
-      'datetime|field_date' => '[M] Date',
-      'text_long|field_description' => '[M] Description',
-      'entity_reference|field_event' => '[M] Event',
-    ], $provider->getMediaCaptionFieldOptions('media_album_av'));
+    // Both selects propose album ([A]) AND media ([M]) fields, grouped
+    // album-first then media, alphabetical within each group, keys
+    // carrying the source so same-named fields stay distinct.
+    $expected = [
+      'a|text_with_summary|field_description' => '[A] Description',
+      'm|datetime|field_date' => '[M] Date',
+      'm|text_long|field_description' => '[M] Description',
+      'm|entity_reference|field_event' => '[M] Event',
+    ];
+    $this->assertSame($expected, $provider->getMediaCaptionFieldOptions('media_album_av'));
+    $this->assertSame($expected, $provider->getCoverCaptionFieldOptions('media_album_av'));
   }
 
   /**
@@ -96,14 +103,14 @@ class CaptionFieldsProviderTest extends UnitTestCase {
 
     $options = $provider->getMediaCaptionFieldOptions('media_album_av');
     $this->assertCount(3, $options);
-    $this->assertArrayHasKey('text_long|field_description', $options);
-    $this->assertSame('[M] Description', $options['text_long|field_description']);
+    $this->assertArrayHasKey('m|text_long|field_description', $options);
+    $this->assertSame('[M] Description', $options['m|text_long|field_description']);
   }
 
   /**
    * @covers ::getMediaCaptionFieldOptions
    */
-  public function testMediaOptionsEmptyWithoutMediaReference(): void {
+  public function testOptionsWithoutMediaReferenceStillProposeAlbumFields(): void {
     $provider = $this->provider([
       'node' => [
         'media_album_av' => [
@@ -111,7 +118,9 @@ class CaptionFieldsProviderTest extends UnitTestCase {
         ],
       ],
     ]);
-    $this->assertSame([], $provider->getMediaCaptionFieldOptions('media_album_av'));
+    $expected = ['a|text_long|field_description' => '[A] Description'];
+    $this->assertSame($expected, $provider->getMediaCaptionFieldOptions('media_album_av'));
+    $this->assertSame($expected, $provider->getCoverCaptionFieldOptions('media_album_av'));
   }
 
   /**
@@ -123,18 +132,26 @@ class CaptionFieldsProviderTest extends UnitTestCase {
         'media_album_av' => [
           'field_description' => $this->fieldDef('text_with_summary', 'Description'),
           'field_event' => $this->fieldDef('entity_reference', 'Event', ['target_type' => 'taxonomy_term']),
-          // Media references are not cover captions.
-          'field_media' => $this->fieldDef('media_album_media_reference', 'Media', ['target_type' => 'media']),
+          'field_media' => $this->fieldDef('media_album_media_reference', 'Media', [
+            'target_type' => 'media',
+            'handler_settings' => ['target_bundles' => ['photo' => 'photo']],
+          ]),
           'field_other_ref' => $this->fieldDef('entity_reference', 'Other', ['target_type' => 'node']),
           'field_image_style' => $this->fieldDef('list_string', 'Image style'),
         ],
       ],
+      'media' => [
+        'photo' => [
+          'field_description' => $this->fieldDef('text_long', 'Description'),
+        ],
+      ],
     ]);
 
-    // Labels are prefixed "[A] " (album) and sorted alphabetically.
+    // Cover select also presents media fields ([M]), after the album ones.
     $this->assertSame([
-      'text_with_summary|field_description' => '[A] Description',
-      'entity_reference|field_event' => '[A] Event',
+      'a|text_with_summary|field_description' => '[A] Description',
+      'a|entity_reference|field_event' => '[A] Event',
+      'm|text_long|field_description' => '[M] Description',
     ], $provider->getCoverCaptionFieldOptions('media_album_av'));
   }
 
@@ -144,17 +161,47 @@ class CaptionFieldsProviderTest extends UnitTestCase {
   public function testResolveCaptionFieldKey(): void {
     $provider = $this->provider([]);
     $options = [
-      'text_with_summary|field_description' => 'Description',
-      'entity_reference|field_event' => 'Event',
+      'a|text_with_summary|field_description' => '[A] Description',
+      'm|text_long|field_description' => '[M] Description',
+      'a|entity_reference|field_event' => '[A] Event',
+      'm|entity_reference|field_event' => '[M] Event',
     ];
-    // Current format.
-    $this->assertSame('text_with_summary|field_description', $provider->resolveCaptionFieldKey($options, 'text_with_summary|field_description'));
-    // Legacy format (field name only).
-    $this->assertSame('entity_reference|field_event', $provider->resolveCaptionFieldKey($options, 'field_event'));
+    // Current sourced format: exact match, source preserved.
+    $this->assertSame('m|entity_reference|field_event', $provider->resolveCaptionFieldKey($options, 'm|entity_reference|field_event'));
+    $this->assertSame('a|entity_reference|field_event', $provider->resolveCaptionFieldKey($options, 'a|entity_reference|field_event', CaptionFieldsProvider::SOURCE_MEDIA));
+    // Sourced but unknown key: no guessing across sources.
+    $this->assertSame('', $provider->resolveCaptionFieldKey($options, 'a|text_long|field_description'));
+    // Legacy "type|field_name": preferred source disambiguates.
+    $this->assertSame('m|entity_reference|field_event', $provider->resolveCaptionFieldKey($options, 'entity_reference|field_event', CaptionFieldsProvider::SOURCE_MEDIA));
+    $this->assertSame('a|entity_reference|field_event', $provider->resolveCaptionFieldKey($options, 'entity_reference|field_event', CaptionFieldsProvider::SOURCE_ALBUM));
+    // Legacy plain field name.
+    $this->assertSame('m|text_long|field_description', $provider->resolveCaptionFieldKey($options, 'field_description', CaptionFieldsProvider::SOURCE_MEDIA));
+    $this->assertSame('a|text_with_summary|field_description', $provider->resolveCaptionFieldKey($options, 'field_description', CaptionFieldsProvider::SOURCE_ALBUM));
+    // No preference: first group (album) wins.
+    $this->assertSame('a|entity_reference|field_event', $provider->resolveCaptionFieldKey($options, 'entity_reference|field_event'));
     // Unknown / empty.
     $this->assertSame('', $provider->resolveCaptionFieldKey($options, 'field_missing'));
     $this->assertSame('', $provider->resolveCaptionFieldKey($options, ''));
     $this->assertSame('', $provider->resolveCaptionFieldKey($options, NULL));
+  }
+
+  /**
+   * @covers ::resolveCaptionValue
+   */
+  public function testResolveCaptionValueSourceMismatch(): void {
+    $provider = $this->provider([]);
+    $media = $this->createMock(EntityInterface::class);
+    $media->method('getEntityTypeId')->willReturn('media');
+    // An album-sourced config never resolves on a media (and vice versa):
+    // callers fall back to the other entity.
+    $this->assertSame('', $provider->resolveCaptionValue($media, 'a|entity_reference|field_event'));
+    $node = $this->createMock(FieldableEntityInterface::class);
+    $node->method('getEntityTypeId')->willReturn('node');
+    $this->assertSame('', $provider->resolveCaptionValue($node, 'm|entity_reference|field_event'));
+    // Matching source but field absent / empty config.
+    $node->method('hasField')->willReturn(FALSE);
+    $this->assertSame('', $provider->resolveCaptionValue($node, 'a|entity_reference|field_event'));
+    $this->assertSame('', $provider->resolveCaptionValue($node, ''));
   }
 
 }

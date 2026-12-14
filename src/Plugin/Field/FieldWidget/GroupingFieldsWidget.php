@@ -9,6 +9,7 @@ use Drupal\Core\Form\FormStateInterface;
 use Drupal\Core\Plugin\ContainerFactoryPluginInterface;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Drupal\media_album_av_common\Service\AlbumGroupingFieldsService;
+use Drupal\media_album_av_common\Service\CaptionFieldsProvider;
 use Drupal\media_album_av_common\Service\DirectoryService;
 use Drupal\media_album_av_common\Service\TaxonomyHierarchyProvider;
 use Drupal\Component\Utility\NestedArray;
@@ -48,11 +49,20 @@ class GroupingFieldsWidget extends WidgetBase implements ContainerFactoryPluginI
    */
   protected $hierarchyProvider;
 
-  public function __construct($plugin_id, $plugin_definition, FieldDefinitionInterface $field_definition, array $settings, array $third_party_settings, AlbumGroupingFieldsService $grouping_fields_service, DirectoryService $directory_service, TaxonomyHierarchyProvider $hierarchy_provider) {
+  /**
+   * The caption fields provider (source unique, partagée avec le
+   * formulaire de création d'album).
+   *
+   * @var \Drupal\media_album_av_common\Service\CaptionFieldsProvider
+   */
+  protected $captionFieldsProvider;
+
+  public function __construct($plugin_id, $plugin_definition, FieldDefinitionInterface $field_definition, array $settings, array $third_party_settings, AlbumGroupingFieldsService $grouping_fields_service, DirectoryService $directory_service, TaxonomyHierarchyProvider $hierarchy_provider, CaptionFieldsProvider $caption_fields_provider) {
     parent::__construct($plugin_id, $plugin_definition, $field_definition, $settings, $third_party_settings);
     $this->groupingFieldsService = $grouping_fields_service;
     $this->directoryService = $directory_service;
     $this->hierarchyProvider = $hierarchy_provider;
+    $this->captionFieldsProvider = $caption_fields_provider;
   }
 
   /**
@@ -67,7 +77,8 @@ class GroupingFieldsWidget extends WidgetBase implements ContainerFactoryPluginI
     $configuration['third_party_settings'],
     $container->get('media_album_av_common.grouping_fields'),
     $container->get('media_album_av_common.directory_service'),
-    $container->get('media_album_av_common.taxonomy_hierarchy_provider')
+    $container->get('media_album_av_common.taxonomy_hierarchy_provider'),
+    $container->get('media_album_av_common.caption_fields')
     );
   }
 
@@ -91,23 +102,17 @@ class GroupingFieldsWidget extends WidgetBase implements ContainerFactoryPluginI
       return $element;
     }
 
-    $caption_field_options = $this->getCaptionFieldOptions();
-    $media_caption_field_options = $this->getMediaCaptionFieldOptions($form_state);
+    // Caption selects: source unique CaptionFieldsProvider, la même que
+    // le formulaire de création (media_album_av). Ne pas réimplémenter
+    // l'éligibilité ici : c'est ce qui rendait le select "Media caption
+    // field" vide en édition (type media_album_media_reference ignoré).
+    $node_bundle = $this->getNodeBundle($form_state);
+    $caption_field_options = $this->captionFieldsProvider->getCoverCaptionFieldOptions($node_bundle);
+    $media_caption_field_options = $this->captionFieldsProvider->getMediaCaptionFieldOptions($node_bundle);
     $default_caption_field =
       \Drupal::config('media_album_av.settings')->get('caption_field')
       ?? 'field_media_album_av_description';
-    // Build a map field_name => type|field_name for backward-compat lookup.
-    $caption_field_name_map = [];
-    foreach (array_keys($caption_field_options) as $key) {
-      $parts = explode('|', $key, 2);
-      $caption_field_name_map[$parts[1]] = $key;
-    }
-    $media_caption_field_name_map = [];
-    foreach (array_keys($media_caption_field_options) as $key) {
-      $parts = explode('|', $key, 2);
-      $media_caption_field_name_map[$parts[1]] = $key;
-    }
-    $selected_caption_field = $caption_field_name_map[$default_caption_field] ?? '';
+    $selected_caption_field = $this->captionFieldsProvider->resolveCaptionFieldKey($caption_field_options, $default_caption_field);
     $selected_media_caption_field = '';
 
     foreach ($items as $item) {
@@ -116,24 +121,18 @@ class GroupingFieldsWidget extends WidgetBase implements ContainerFactoryPluginI
       }
       $config_data = json_decode($item->value, TRUE);
       if (!empty($config_data['caption_field'])) {
-        $stored = $config_data['caption_field'];
         // Accept new format (type|name) or legacy (name only).
-        if (isset($caption_field_options[$stored])) {
-          $selected_caption_field = $stored;
-        }
-        elseif (isset($caption_field_name_map[$stored])) {
-          $selected_caption_field = $caption_field_name_map[$stored];
+        $resolved = $this->captionFieldsProvider->resolveCaptionFieldKey($caption_field_options, $config_data['caption_field']);
+        if ($resolved !== '') {
+          $selected_caption_field = $resolved;
         }
       }
 
       if (!empty($config_data['media_caption_field'])) {
-        $stored_media = $config_data['media_caption_field'];
         // Accept new format (type|name) or legacy (name only).
-        if (isset($media_caption_field_options[$stored_media])) {
-          $selected_media_caption_field = $stored_media;
-        }
-        elseif (isset($media_caption_field_name_map[$stored_media])) {
-          $selected_media_caption_field = $media_caption_field_name_map[$stored_media];
+        $resolved_media = $this->captionFieldsProvider->resolveCaptionFieldKey($media_caption_field_options, $config_data['media_caption_field']);
+        if ($resolved_media !== '') {
+          $selected_media_caption_field = $resolved_media;
         }
       }
     }
@@ -525,106 +524,25 @@ class GroupingFieldsWidget extends WidgetBase implements ContainerFactoryPluginI
   }
 
   /**
-   * Get caption field options from the current node bundle.
+   * Node bundle to read caption field options for.
    *
-   * @return array
-   *   Array of eligible text fields.
+   * The entity being edited when available (node edit form), otherwise
+   * the bundle targeted by this field definition.
    */
-  protected function getCaptionFieldOptions(): array {
-    $options = [];
-
-    try {
-      $bundle = $this->fieldDefinition->getTargetBundle() ?: 'media_album_av';
-      $field_definitions = \Drupal::service('entity_field.manager')
-        ->getFieldDefinitions('node', $bundle);
-
-      foreach ($field_definitions as $field_name => $field_def) {
-        $field_type = $field_def->getType();
-        if (in_array($field_type, ['string', 'string_long', 'text', 'text_long', 'text_with_summary', 'datetime', 'daterange', 'timestamp', 'created', 'changed', 'entity_reference', 'media_album_media_reference']) && ($field_type !== 'entity_reference' && $field_type !== 'media_album_media_reference' || $field_def->getSetting('target_type') === 'taxonomy_term')) {
-          $options[$field_type . '|' . $field_name] = $field_def->getLabel() ?: $field_name;
-        }
-      }
-    }
-    catch (\Exception $e) {
-      \Drupal::logger('media_album_av_common')->warning(
-        'Error while loading caption field options: @message',
-        ['@message' => $e->getMessage()]
-      );
-    }
-
-    return $options;
-  }
-
-  /**
-   * Get media caption field options from accepted media types on this node.
-   *
-   * @param \Drupal\Core\Form\FormStateInterface $form_state
-   *   The form state.
-   *
-   * @return array
-   *   Array of eligible fields keyed by "type|field_name".
-   */
-  protected function getMediaCaptionFieldOptions(FormStateInterface $form_state): array {
-    $options = [];
-
+  protected function getNodeBundle(FormStateInterface $form_state): string {
     try {
       $form_object = $form_state->getFormObject();
-      if (!$form_object || !method_exists($form_object, 'getEntity')) {
-        return $options;
-      }
-      $entity = $form_object->getEntity();
-      if (!$entity || $entity->getEntityTypeId() !== 'node') {
-        return $options;
-      }
-
-      $field_manager = \Drupal::service('entity_field.manager');
-      $node_fields = $field_manager->getFieldDefinitions('node', $entity->bundle());
-      $media_types = [];
-
-      // Collect all accepted media bundles from node media reference fields.
-      foreach ($node_fields as $field_def) {
-        $field_type = $field_def->getType();
-        if ($field_type === 'entity_reference'
-          && $field_def->getSetting('target_type') === 'media') {
-          $handler_settings = $field_def->getSetting('handler_settings') ?? [];
-          foreach (($handler_settings['target_bundles'] ?? []) as $media_bundle) {
-            $media_types[$media_bundle] = $media_bundle;
-          }
-        }
-      }
-
-      if (empty($media_types)) {
-        return $options;
-      }
-
-      foreach ($media_types as $media_bundle) {
-        $media_fields = $field_manager->getFieldDefinitions('media', $media_bundle);
-        foreach ($media_fields as $field_name => $field_def) {
-          $field_type = $field_def->getType();
-          $is_text = in_array($field_type, ['string', 'string_long', 'text', 'text_long', 'text_with_summary']);
-          $is_date = in_array($field_type, ['datetime', 'daterange', 'timestamp', 'created', 'changed']);
-          $is_taxo = $field_type === 'entity_reference' && $field_def->getSetting('target_type') === 'taxonomy_term';
-
-          if ($is_text || $is_date || $is_taxo) {
-            $option_key = $field_type . '|' . $field_name;
-            if (!isset($options[$option_key])) {
-              $options[$option_key] = $field_def->getLabel() ?: $field_name;
-            }
-          }
+      if ($form_object && method_exists($form_object, 'getEntity')) {
+        $entity = $form_object->getEntity();
+        if ($entity && $entity->getEntityTypeId() === 'node') {
+          return $entity->bundle();
         }
       }
     }
-    catch (\Exception $e) {
-      \Drupal::logger('media_album_av_common')->warning(
-        'Error while loading media caption field options: @message',
-        ['@message' => $e->getMessage()]
-      );
+    catch (\Throwable) {
+      // Fall through to the field target bundle.
     }
-
-    return $options;
+    return $this->fieldDefinition->getTargetBundle() ?: 'media_album_av';
   }
-
-
-
 
 }

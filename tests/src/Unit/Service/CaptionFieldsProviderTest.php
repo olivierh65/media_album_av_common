@@ -67,10 +67,11 @@ class CaptionFieldsProviderTest extends UnitTestCase {
       'media' => ['photo' => $this->mediaFields()],
     ]);
 
+    // Labels are prefixed "[M] " (media) and sorted alphabetically.
     $this->assertSame([
-      'text_long|field_description' => 'Description',
-      'datetime|field_date' => 'Date',
-      'entity_reference|field_event' => 'Event',
+      'datetime|field_date' => '[M] Date',
+      'text_long|field_description' => '[M] Description',
+      'entity_reference|field_event' => '[M] Event',
     ], $provider->getMediaCaptionFieldOptions('media_album_av'));
   }
 
@@ -96,6 +97,7 @@ class CaptionFieldsProviderTest extends UnitTestCase {
     $options = $provider->getMediaCaptionFieldOptions('media_album_av');
     $this->assertCount(3, $options);
     $this->assertArrayHasKey('text_long|field_description', $options);
+    $this->assertSame('[M] Description', $options['text_long|field_description']);
   }
 
   /**
@@ -129,9 +131,10 @@ class CaptionFieldsProviderTest extends UnitTestCase {
       ],
     ]);
 
+    // Labels are prefixed "[A] " (album) and sorted alphabetically.
     $this->assertSame([
-      'text_with_summary|field_description' => 'Description',
-      'entity_reference|field_event' => 'Event',
+      'text_with_summary|field_description' => '[A] Description',
+      'entity_reference|field_event' => '[A] Event',
     ], $provider->getCoverCaptionFieldOptions('media_album_av'));
   }
 

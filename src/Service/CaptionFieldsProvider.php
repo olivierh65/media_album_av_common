@@ -3,9 +3,12 @@
 namespace Drupal\media_album_av_common\Service;
 
 use Drupal\Core\Entity\EntityFieldManagerInterface;
+use Drupal\Core\Entity\EntityInterface;
 use Drupal\Core\Field\FieldDefinitionInterface;
+use Drupal\Core\Field\Plugin\Field\FieldType\EntityReferenceItemInterface;
 use Drupal\Core\Logger\LoggerChannelFactoryInterface;
 use Drupal\Core\Logger\LoggerChannelInterface;
+use Drupal\datetime\Plugin\Field\FieldType\DateTimeItem;
 
 /**
  * Single source of truth for the caption-field selects of an album.
@@ -42,6 +45,16 @@ class CaptionFieldsProvider {
   protected const MEDIA_REFERENCE_TYPES = ['entity_reference', 'media_album_media_reference'];
 
   /**
+   * Label prefix for album (node) fields in caption selects.
+   */
+  public const PREFIX_ALBUM = '[A] ';
+
+  /**
+   * Label prefix for media fields in caption selects.
+   */
+  public const PREFIX_MEDIA = '[M] ';
+
+  /**
    * The entity field manager.
    */
   protected EntityFieldManagerInterface $entityFieldManager;
@@ -63,14 +76,15 @@ class CaptionFieldsProvider {
    *   The album node bundle (content type).
    *
    * @return array
-   *   Eligible node fields keyed by "type|field_name", labels as values.
+   *   Eligible node fields keyed by "type|field_name", labels prefixed
+   *   with "[A] " (album) and sorted alphabetically by label.
    */
   public function getCoverCaptionFieldOptions(string $node_bundle): array {
     $options = [];
     try {
       foreach ($this->entityFieldManager->getFieldDefinitions('node', $node_bundle) as $field_name => $field_definition) {
         if ($this->isCaptionEligible($field_definition)) {
-          $options[$field_definition->getType() . '|' . $field_name] = $field_definition->getLabel() ?: $field_name;
+          $options[$field_definition->getType() . '|' . $field_name] = self::PREFIX_ALBUM . ($field_definition->getLabel() ?: $field_name);
         }
       }
     }
@@ -80,6 +94,7 @@ class CaptionFieldsProvider {
         ['@bundle' => $node_bundle, '@message' => $e->getMessage()]
       );
     }
+    asort($options, SORT_NATURAL | SORT_FLAG_CASE);
     return $options;
   }
 
@@ -97,7 +112,8 @@ class CaptionFieldsProvider {
    *   The album node bundle (content type).
    *
    * @return array
-   *   Eligible media fields keyed by "type|field_name", labels as values.
+   *   Eligible media fields keyed by "type|field_name", labels prefixed
+   *   with "[M] " (media) and sorted alphabetically by label.
    */
   public function getMediaCaptionFieldOptions(string $node_bundle): array {
     $options = [];
@@ -108,7 +124,7 @@ class CaptionFieldsProvider {
           if ($this->isCaptionEligible($field_definition)) {
             $key = $field_definition->getType() . '|' . $field_name;
             if (!isset($options[$key])) {
-              $options[$key] = $field_definition->getLabel() ?: $field_name;
+              $options[$key] = self::PREFIX_MEDIA . ($field_definition->getLabel() ?: $field_name);
             }
           }
         }
@@ -120,6 +136,7 @@ class CaptionFieldsProvider {
         ['@bundle' => $node_bundle, '@message' => $e->getMessage()]
       );
     }
+    asort($options, SORT_NATURAL | SORT_FLAG_CASE);
     return $options;
   }
 
@@ -150,6 +167,64 @@ class CaptionFieldsProvider {
       }
     }
     return '';
+  }
+
+  /**
+   * Resolve the caption text of an entity for a stored caption config.
+   *
+   * Single implementation shared by the gallery renderers (fancybox,
+   * glightbox), which previously each had a copy whose entity-reference
+   * branch was dead: it tested `method_exists($item, 'entity')`, but
+   * `entity` is a magic property of EntityReferenceItem (not a method),
+   * so taxonomy captions always resolved to ''. Note that
+   * `$item->getEntity()` is NOT the referenced entity either (it returns
+   * the containing entity); the referenced entity is `$item->entity`.
+   *
+   * @param \Drupal\Core\Entity\EntityInterface $entity
+   *   The node (cover) or media whose caption is wanted.
+   * @param string $caption_config
+   *   Stored config: "type|field_name" or legacy plain "field_name".
+   *
+   * @return string
+   *   Caption text (taxonomy labels joined with ", " for multi-value
+   *   references), or '' when unset/unresolvable.
+   */
+  public function resolveCaptionValue(EntityInterface $entity, string $caption_config): string {
+    if ($caption_config === '') {
+      return '';
+    }
+    $field_name = str_contains($caption_config, '|')
+      ? explode('|', $caption_config, 2)[1]
+      : $caption_config;
+    if ($field_name === '' || !$entity->hasField($field_name)) {
+      return '';
+    }
+    $field = $entity->get($field_name);
+    if ($field->isEmpty()) {
+      return '';
+    }
+
+    foreach ($field as $item) {
+      // Entity reference (e.g. taxonomy term): referenced label(s).
+      if ($item instanceof EntityReferenceItemInterface) {
+        $referenced = $item->entity ?? NULL;
+        $label = $referenced ? (string) ($referenced->label() ?? '') : '';
+        if ($label !== '') {
+          $labels[] = $label;
+        }
+        continue;
+      }
+      // Date field: formatted d/m/Y (existing behaviour).
+      if ($item instanceof DateTimeItem && isset($item->value) && $item->date) {
+        return $item->date->format('d/m/Y');
+      }
+      // Text / string fields: first non-empty value wins.
+      $value = (string) ($item->value ?? '');
+      if ($value !== '') {
+        return $value;
+      }
+    }
+    return isset($labels) ? implode(', ', $labels) : '';
   }
 
   /**

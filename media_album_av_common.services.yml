@@ -144,6 +144,16 @@ services:
   # attaching...), polled by the shared Dropzone factory while an
   # upload is in flight. Written by the upload controllers, read-only
   # for the browser; entries expire after one hour.
+  # Single source of truth for the "Cover caption field" and "Media
+  # caption field" selects, shared by the creation form
+  # (media_album_av) and the edition widget (GroupingFieldsWidget).
+  media_album_av_common.caption_fields:
+    class: Drupal\media_album_av_common\Service\CaptionFieldsProvider
+    arguments:
+      - '@entity_field.manager'
+      - '@logger.factory'
+    public: true
+
   media_album_av_common.upload_progress:
     class: Drupal\media_album_av_common\Service\UploadProgressService
     arguments:

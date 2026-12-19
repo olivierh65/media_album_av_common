@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 180" role="img" aria-label="Vidéo">
+  <rect width="180" height="180" rx="12" fill="#eef1f4"/>
+  <rect x="34" y="56" width="86" height="68" rx="10" fill="#4a5568"/>
+  <path d="M120 82 L148 64 V116 L120 98 Z" fill="#4a5568"/>
+  <circle cx="77" cy="90" r="15" fill="#ffffff" fill-opacity=".92"/>
+  <path d="M72 81 L88 90 L72 99 Z" fill="#4a5568"/>
+</svg>

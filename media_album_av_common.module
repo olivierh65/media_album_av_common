@@ -11,6 +11,7 @@ use Drupal\Core\Session\AccountInterface;
 use Drupal\file\FileInterface;
 use Drupal\media\MediaInterface;
 use Drupal\media_album_av_common\Service\MediaSaver;
+use Drupal\media_album_av_common\Service\MediaProcessingService;
 
 /**
  * Implements hook_module_implements_alter().
@@ -101,10 +102,87 @@ function media_album_av_common_has_real_thumbnail(MediaInterface $entity): bool 
 }
 
 /**
+ * Returns the deferred-processing status field name when this save must
+ * be deferred to the background worker, NULL otherwise.
+ *
+ * Deferred when: the bundle opted in (field of type
+ * media_album_av_processing_status present, discovered by type), the
+ * source file is new/changed, and neither the bookkeeping suppression
+ * (MediaSaver::$suppressSourceReadHooks, used by the worker and by the
+ * import pipeline) nor the staging pipeline
+ * (MediaSaver::$stagingProcessingDone, saveMediaFromLocal() synchronous
+ * mode) already handled the heavy work.
+ */
+function media_album_av_common_deferred_status_field(MediaInterface $entity): ?string {
+  if (MediaSaver::$suppressSourceReadHooks || MediaSaver::$stagingProcessingDone) {
+    return NULL;
+  }
+  if (!\Drupal::hasService('media_album_av_common.media_processing')) {
+    return NULL;
+  }
+  $field_name = \Drupal::service('media_album_av_common.media_processing')->findStatusFieldName($entity->bundle());
+  if ($field_name === NULL) {
+    return NULL;
+  }
+  $state = media_album_av_common_source_changed($entity);
+  return $state['changed'] ? $field_name : NULL;
+}
+
+/**
+ * Enqueues a media whose processing was deferred (status "pending").
+ *
+ * Called from the insert/update hooks: presave wrappers above only mark
+ * the entity pending and skip the heavy work, the queue item is created
+ * once the entity (and its id) actually exists.
+ */
+function media_album_av_common_maybe_enqueue_deferred(MediaInterface $entity, bool $is_insert): void {
+  if (MediaSaver::$suppressSourceReadHooks || MediaSaver::$stagingProcessingDone) {
+    return;
+  }
+  if (!\Drupal::hasService('media_album_av_common.media_processing')) {
+    return;
+  }
+  $service = \Drupal::service('media_album_av_common.media_processing');
+  if ($service->getStatus($entity) !== MediaProcessingService::STATUS_PENDING) {
+    return;
+  }
+  if (!$is_insert) {
+    $state = media_album_av_common_source_changed($entity);
+    if (!$state['changed']) {
+      return;
+    }
+  }
+  $service->enqueue($entity);
+}
+
+/**
+ * Implements hook_entity_insert().
+ */
+function media_album_av_common_entity_insert(EntityInterface $entity): void {
+  if ($entity instanceof MediaInterface) {
+    media_album_av_common_maybe_enqueue_deferred($entity, TRUE);
+  }
+}
+
+/**
+ * Implements hook_entity_update().
+ */
+function media_album_av_common_entity_update(EntityInterface $entity): void {
+  if ($entity instanceof MediaInterface) {
+    media_album_av_common_maybe_enqueue_deferred($entity, FALSE);
+  }
+}
+
+/**
  * Implements hook_media_presave().
  */
 function media_album_av_common_media_presave(MediaInterface $entity): void {
   if (MediaSaver::$suppressSourceReadHooks) {
+    return;
+  }
+  $deferred_field = media_album_av_common_deferred_status_field($entity);
+  if ($deferred_field !== NULL) {
+    $entity->set($deferred_field, MediaProcessingService::STATUS_PENDING);
     return;
   }
   if (!\Drupal::moduleHandler()->moduleExists('media_thumbnails') || !function_exists('media_thumbnails_media_presave')) {
@@ -127,6 +205,13 @@ function media_album_av_common_media_presave(MediaInterface $entity): void {
 function media_album_av_common_entity_presave(EntityInterface $entity): void {
   if (MediaSaver::$suppressSourceReadHooks && $entity instanceof MediaInterface) {
     return;
+  }
+  if ($entity instanceof MediaInterface) {
+    $deferred_field = media_album_av_common_deferred_status_field($entity);
+    if ($deferred_field !== NULL) {
+      $entity->set($deferred_field, MediaProcessingService::STATUS_PENDING);
+      return;
+    }
   }
   if (!\Drupal::moduleHandler()->moduleExists('exif')) {
     return;
@@ -473,4 +558,16 @@ function media_album_av_common_albums_referencing_media(int $mid): array {
     return [];
   }
   return $nids ? array_values(\Drupal::entityTypeManager()->getStorage('node')->loadMultiple($nids)) : [];
+}
+
+/**
+ * Returns the URL of the generic video placeholder icon.
+ *
+ * Shown while a video has no generated thumbnail yet (deferred batch
+ * processing). Served from the module so it does not depend on the
+ * configured public files directory or media icon files.
+ */
+function media_album_av_common_video_placeholder_url(): string {
+  $module_path = \Drupal::service('extension.list.module')->getPath('media_album_av_common');
+  return \Drupal\Core\Url::fromUri('base:' . $module_path . '/images/video-placeholder.svg')->toString();
 }

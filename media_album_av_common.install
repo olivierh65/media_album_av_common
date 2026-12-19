@@ -5,6 +5,9 @@
  * Install, update and uninstall functions for the media_album_av_common module.
  */
 
+use Drupal\field\Entity\FieldConfig;
+use Drupal\field\Entity\FieldStorageConfig;
+use Drupal\media\Entity\MediaType;
 use Drupal\taxonomy\Entity\Vocabulary;
 use Drupal\taxonomy\Entity\Term;
 
@@ -86,6 +89,82 @@ function _media_album_av_common_create_default_terms() {
  * Restrict the media album editor view to the "manage media albums"
  * permission instead of the generic "access content".
  */
+/**
+ * Creates the deferred-processing status field (storage + instances).
+ *
+ * Idempotent. Instances are created only on the bundles that exist at
+ * call time (media_album_av_photo / media_album_av_video). Future bundles
+ * (e.g. a "media_album_av_video_hq" created by an administrator) opt in
+ * by simply adding a field of this type when the bundle is created;
+ * bundles without it keep the synchronous processing.
+ *
+ * @return string
+ *   Human-readable summary for the update/install output.
+ */
+function _media_album_av_common_ensure_processing_status_field(): string {
+  $field_name = 'field_album_av_processing';
+  $messages = [];
+  $storage = FieldStorageConfig::loadByName('media', $field_name);
+  if (!$storage) {
+    $storage = FieldStorageConfig::create([
+      'field_name' => $field_name,
+      'entity_type' => 'media',
+      'type' => 'media_album_av_processing_status',
+      'settings' => [
+        'allowed_values' => [
+          'pending' => 'En attente de traitement',
+          'processing' => 'Traitement en cours',
+          'ready' => 'Terminé',
+          'failed' => 'Échec du traitement',
+          'cancelled' => 'Annulé',
+        ],
+        'allowed_values_function' => '',
+      ],
+    ]);
+    $storage->save();
+    $messages[] = t('Storage @name created.', ['@name' => $field_name]);
+  }
+  foreach (['media_album_av_photo', 'media_album_av_video'] as $bundle) {
+    if (!MediaType::load($bundle)) {
+      continue;
+    }
+    if (FieldConfig::loadByName('media', $bundle, $field_name)) {
+      continue;
+    }
+    // Default "ready": medias that never go through a deferring entry
+    // point (import, programmatic creation) must not stay pending.
+    // Existing entities have no row and read as ready (empty value).
+    $instance = FieldConfig::create([
+      'field_name' => $field_name,
+      'entity_type' => 'media',
+      'bundle' => $bundle,
+      'label' => t('Statut de traitement'),
+      'description' => t('État du traitement différé (miniature, EXIF, hash). Ne pas éditer manuellement.'),
+      'default_value' => [['value' => 'ready']],
+    ]);
+    $instance->save();
+    $messages[] = t('Instance @name created on bundle @bundle.', ['@name' => $field_name, '@bundle' => $bundle]);
+  }
+  return $messages ? implode(' ', $messages) : t('Processing status field already present.');
+}
+
+/**
+ * Implements hook_install().
+ */
+function media_album_av_common_install(): void {
+  // On a fresh install the bundles may not exist yet (optional config of
+  // media_album_av); the helper is then a no-op and the field is added
+  // by the update hook or manually on the bundle afterwards.
+  _media_album_av_common_ensure_processing_status_field();
+}
+
+/**
+ * Adds the deferred-processing status field to the album AV bundles.
+ */
+function media_album_av_common_update_10002(): string {
+  return _media_album_av_common_ensure_processing_status_field();
+}
+
 function media_album_av_common_update_10001(): string {
   $config = \Drupal::configFactory()->getEditable('views.view.media_album_av_editor');
   if ($config->isNew()) {

@@ -664,7 +664,8 @@ class MediaViewRendererService {
 
       case 'video_file':
         $file = $media->get($source_field)->entity;
-        $thumbnail = $media->get('thumbnail')->entity;
+        $has_real_thumbnail = media_album_av_common_has_real_thumbnail($media);
+        $thumbnail = $has_real_thumbnail ? $media->get('thumbnail')->entity : NULL;
         if ($file instanceof FileInterface) {
           $thumbnail_url = '';
           if ($thumbnail) {
@@ -682,6 +683,9 @@ class MediaViewRendererService {
                 ['@error' => $e->getMessage()]);
               }
             }
+          }
+          else {
+            $thumbnail_url = media_album_av_common_video_placeholder_url();
           }
 
           return [

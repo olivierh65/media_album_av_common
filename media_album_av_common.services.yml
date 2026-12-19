@@ -83,6 +83,23 @@ services:
       - '@logger.factory'
     public: true
 
+  # Deferred media enrichment (video thumbnail, EXIF fields, pHash) for
+  # bundles carrying a field of type media_album_av_processing_status.
+  # The presence of that field type on a bundle is the opt-in marker;
+  # discovery is by field type, never by bundle name.
+  media_album_av_common.media_processing:
+    class: Drupal\media_album_av_common\Service\MediaProcessingService
+    arguments:
+      - '@entity_type.manager'
+      - '@entity_field.manager'
+      - '@file_system'
+      - '@queue'
+      - '@logger.factory'
+      - '@media_album_av_common.media_saver'
+      - '@module_handler'
+      - '@plugin.manager.queue_worker'
+    public: true
+
   media_album_av_common.album_media_manager:
     class: Drupal\media_album_av_common\Service\AlbumMediaManager
     arguments:

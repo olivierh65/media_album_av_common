@@ -82,6 +82,16 @@ class MediaSaver {
   public static bool $suppressSourceReadHooks = FALSE;
 
   /**
+   * When TRUE, the staging pipeline already ran the contrib presave hooks
+   * on the local file (saveMediaFromLocal() non-deferred mode), so the
+   * media presave wrappers must keep their historical behaviour on the
+   * real save instead of deferring the work to the background worker.
+   *
+   * @var bool
+   */
+  public static bool $stagingProcessingDone = FALSE;
+
+  /**
    * Constructs a MediaSaver.
    */
   public function __construct(EntityTypeManagerInterface $entity_type_manager, FileSystemInterface $file_system, FileRepositoryInterface $file_repository, LoggerChannelFactoryInterface $logger_factory) {
@@ -1260,12 +1270,20 @@ class MediaSaver {
    *   Extra field values (already remapped).
    * @param bool $replace
    *   Reuse existing File entities for the same URIs (idempotent reimport).
+   * @param bool $defer
+   *   When TRUE and the bundle carries a field of type
+   *   "media_album_av_processing_status", only the (cheap, local) EXIF
+   *   rotation runs here; thumbnail/EXIF/faststart are deferred to the
+   *   background worker and the media is created with status "pending".
+   *   Without the field the pipeline stays fully synchronous. Callers
+   *   that need the historical synchronous behaviour (import/export)
+   *   simply leave this FALSE.
    *
    * @return array
    *   ['file' => FileInterface|null, 'thumbnail_file' => FileInterface|null,
    *   'media' => MediaInterface|null].
    */
-  public function saveMediaFromLocal(string $local_path, string $target_uri, ?string $local_thumbnail_path, ?string $thumbnail_uri, string $bundle, string $name, int $status, string $source_field = '', array $fields = [], bool $replace = FALSE): array {
+  public function saveMediaFromLocal(string $local_path, string $target_uri, ?string $local_thumbnail_path, ?string $thumbnail_uri, string $bundle, string $name, int $status, string $source_field = '', array $fields = [], bool $replace = FALSE, bool $defer = FALSE): array {
     $result = ['file' => NULL, 'thumbnail_file' => NULL, 'media' => NULL];
 
     if ($source_field === '') {
@@ -1287,15 +1305,33 @@ class MediaSaver {
       }
     }
 
+    // Deferred mode (bundle opted in via its processing-status field):
+    // only the cheap local EXIF rotation runs now, before the copy to the
+    // target scheme; thumbnail, EXIF extraction and faststart move to the
+    // background worker (MediaProcessingService). The media is created
+    // with status "pending" below and enqueued by the entity_insert hook.
+    $status_field = NULL;
+    $defer_processing = FALSE;
+    if ($defer && \Drupal::hasService('media_album_av_common.media_processing')) {
+      $status_field = \Drupal::service('media_album_av_common.media_processing')->findStatusFieldName($bundle);
+      $defer_processing = $status_field !== NULL;
+    }
+
     // 0. Run contrib presave hooks on UNSAVED temp entities pointing at the
     // staging file (realpath valid). Hooks mutate the temp entities in
     // place: EXIF rotation rewrites $local_path, media_thumbnails sets a
     // thumbnail fid on the temp media.
-    $hook_thumbnail_fid = $this->runContribHooksOnStaging($local_path, $bundle, $name, $status, $source_field, $fields);
+    $hook_thumbnail_fid = NULL;
+    if ($defer_processing) {
+      $this->applyExifOrientation($local_path);
+    }
+    else {
+      $hook_thumbnail_fid = $this->runContribHooksOnStaging($local_path, $bundle, $name, $status, $source_field, $fields);
 
-    // 0b. Faststart MP4/MOV : moov en tête (remux -c copy, sans ré-encodage)
-    // pour un démarrage de lecture immédiat. Avant la copie vers la cible.
-    $this->applyFaststart($local_path);
+      // 0b. Faststart MP4/MOV : moov en tête (remux -c copy, sans ré-encodage)
+      // pour un démarrage de lecture immédiat. Avant la copie vers la cible.
+      $this->applyFaststart($local_path);
+    }
 
     // 1. File entity for the (possibly rotated) staging file.
     $file = $this->saveFile($local_path, $target_uri, $replace);
@@ -1332,15 +1368,27 @@ class MediaSaver {
     }
 
     // 3. Media referencing the fids.
-    $media = $this->createMedia(
-      $bundle,
-      $name,
-      $status,
-      $source_field,
-      (int) $file->id(),
-      $result['thumbnail_file'] ? (int) $result['thumbnail_file']->id() : NULL,
-      $fields
-    );
+    if ($defer_processing && $status_field !== NULL) {
+      $fields[$status_field] = MediaProcessingService::STATUS_PENDING;
+    }
+    // Non-deferred mode: the contrib hooks already ran on the staging
+    // file above, so the presave wrappers must not defer this save to
+    // the background worker (they keep their historical behaviour).
+    self::$stagingProcessingDone = !$defer_processing;
+    try {
+      $media = $this->createMedia(
+        $bundle,
+        $name,
+        $status,
+        $source_field,
+        (int) $file->id(),
+        $result['thumbnail_file'] ? (int) $result['thumbnail_file']->id() : NULL,
+        $fields
+      );
+    }
+    finally {
+      self::$stagingProcessingDone = FALSE;
+    }
     $result['media'] = $media;
     return $result;
   }

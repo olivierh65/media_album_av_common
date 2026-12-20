@@ -840,7 +840,7 @@ display:
       access:
         type: perm
         options:
-          perm: 'manage media albums'
+          perm: manage_media_albums
       cache:
         type: tag
         options: {  }

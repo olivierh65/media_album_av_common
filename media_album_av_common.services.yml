@@ -53,6 +53,7 @@ services:
     arguments:
       - '@entity_type.manager'
       - '@media_album_av_common.grouping_fields'
+      - '@media_album_av_common.taxonomy_hierarchy_provider'
 
   media_album_av_common.exif_field_manager:
     class: Drupal\media_album_av_common\Service\ExifFieldManager

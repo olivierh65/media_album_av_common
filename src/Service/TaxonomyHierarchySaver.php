@@ -86,17 +86,22 @@ class TaxonomyHierarchySaver {
     foreach ($reordered as &$entry) {
       $prefixed = (string) $entry['field'];
       $field_id = (string) preg_replace('/^(node|media):/', '', $prefixed);
+      // Clé préfixée (node:xxx / media:yyy) : évite la collision entre
+      // champs homonymes de l'album et du média. Le fallback field_id
+      // reste accepté pour les anciens payloads.
+      $terms_key = $prefixed;
       $source = str_starts_with($prefixed, 'media:') ? 'media' : 'node';
       $allowed = [0 => TRUE];
       foreach ($this->provider->getUsedTermIds($album, $source, $field_id) as $tid) {
-        $allowed[$tid] = TRUE;
+        $allowed[(int) $tid] = TRUE;
       }
       foreach (array_keys($entry['terms']) as $tid) {
         $allowed[(int) $tid] = TRUE;
       }
-      if (isset($terms_by_field[$field_id]) && is_array($terms_by_field[$field_id])) {
+      $payload_terms = $terms_by_field[$terms_key] ?? $terms_by_field[$field_id] ?? NULL;
+      if (is_array($payload_terms)) {
         $weights = [];
-        foreach (array_values($terms_by_field[$field_id]) as $tid) {
+        foreach (array_values($payload_terms) as $tid) {
           $key = (string) (int) $tid;
           if (!isset($allowed[(int) $key])) {
             continue;

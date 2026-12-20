@@ -26,23 +26,51 @@ class AlbumGroupingConfigService {
   protected $groupingFieldsService;
 
   /**
+   * Optional taxonomy hierarchy provider (unified field list).
+   *
+   * @var \Drupal\media_album_av_common\Service\TaxonomyHierarchyProvider|null
+   */
+  protected ?TaxonomyHierarchyProvider $taxonomyHierarchyProvider;
+
+  /**
    * Constructs an AlbumGroupingConfigService object.
    *
    * @param \Drupal\Core\Entity\EntityTypeManagerInterface $entity_type_manager
    *   The entity type manager service.
    * @param \Drupal\media_album_av_common\Service\AlbumGroupingFieldsService $grouping_fields_service
    *   The grouping fields service.
+   * @param \Drupal\media_album_av_common\Service\TaxonomyHierarchyProvider|null $taxonomy_hierarchy_provider
+   *   Optional taxonomy hierarchy provider.
    */
   public function __construct(
     EntityTypeManagerInterface $entity_type_manager,
     AlbumGroupingFieldsService $grouping_fields_service,
+    ?TaxonomyHierarchyProvider $taxonomy_hierarchy_provider = NULL,
   ) {
     $this->entityTypeManager = $entity_type_manager;
     $this->groupingFieldsService = $grouping_fields_service;
+    $this->taxonomyHierarchyProvider = $taxonomy_hierarchy_provider;
+  }
+
+  /**
+   * Provider canonique des taxonomies (lazy pour les tests unitaires).
+   */
+  protected function taxonomyProvider(): ?TaxonomyHierarchyProvider {
+    if ($this->taxonomyHierarchyProvider) {
+      return $this->taxonomyHierarchyProvider;
+    }
+    if (\Drupal::hasService('media_album_av_common.taxonomy_hierarchy_provider')) {
+      $this->taxonomyHierarchyProvider = \Drupal::service('media_album_av_common.taxonomy_hierarchy_provider');
+    }
+    return $this->taxonomyHierarchyProvider;
   }
 
   /**
    * Get grouping fields for an album node.
+   *
+   * The [G] global taxonomy levels (global:<vid>) are excluded here: they
+   * only carry a complete term order used for sorting all albums, they are
+   * not grouping fields themselves (see getAlbumGroupingFieldsConfig()).
    *
    * @param \Drupal\node\NodeInterface $album_node
    *   The album node.
@@ -58,6 +86,24 @@ class AlbumGroupingConfigService {
    *   ]
    */
   public function getAlbumGroupingFields(NodeInterface $album_node) {
+    $fields = [];
+    foreach ($this->getRawAlbumGroupingFields($album_node) as $entry) {
+      $fields[] = [
+        'field' => $entry['field'],
+        'terms' => $entry['terms'],
+        'terms_rendered' => $this->getRenderedTerms($entry['terms']),
+      ];
+    }
+    return $fields;
+  }
+
+  /**
+   * Raw grouping entries of an album (album/media taxonomies only).
+   *
+   * @return array
+   *   List of ['field' => string, 'terms' => array].
+   */
+  protected function getRawAlbumGroupingFields(NodeInterface $album_node) {
     // @todo content type should be dynamic based on actual album content type.
     if ($album_node->bundle() !== 'media_album_av') {
       return [];
@@ -77,12 +123,11 @@ class AlbumGroupingConfigService {
       $config_data = json_decode($item->value, TRUE);
 
       if (!empty($config_data['field'])) {
-        $field_name = $config_data['field'];
+        $field_name = (string) $config_data['field'];
         if ($this->groupingFieldsService->isValidField($field_name)) {
           $fields[] = [
             'field' => $field_name,
             'terms' => $config_data['terms'] ?? [],
-            'terms_rendered' => $this->getRenderedTerms($config_data['terms'] ?? []),
           ];
         }
       }
@@ -91,8 +136,6 @@ class AlbumGroupingConfigService {
         $fields[] = [
           'field' => $item->value,
           'terms' => [],
-          'terms_rendered' => [],
-
         ];
       }
     }
@@ -104,7 +147,7 @@ class AlbumGroupingConfigService {
    * Get grouping fields configuration with metadata.
    */
   public function getAlbumGroupingFieldsConfig(NodeInterface $album_node) {
-    $fields = $this->getAlbumGroupingFields($album_node);
+    $fields = $this->getRawAlbumGroupingFields($album_node);
     $config = [];
 
     foreach ($fields as $level => $field_data) {
@@ -136,6 +179,176 @@ class AlbumGroupingConfigService {
     }
 
     return $config;
+  }
+
+  /**
+   * Hiérarchie de groupement multi-albums (settings globaux).
+   *
+   * Structure normalisée :
+   * [['field' => 'global:vid'|'node:xxx'|'media:yyy',
+   *   'vocabularies' => [...], 'terms' => [tid, ...]], ...]
+   * L'ordre des lignes = ordre des niveaux ; l'ordre de 'terms' = ordre
+   * d'affichage des termes.
+   *
+   * @return array
+   *   Hiérarchie normalisée.
+   */
+  public function getMultiAlbumGroupingHierarchy(): array {
+    $raw = \Drupal::config('media_album_av.settings')
+      ->get('multi_album_grouping_hierarchy') ?? [];
+    if (!is_array($raw)) {
+      return [];
+    }
+    $rows = [];
+    foreach ($raw as $row) {
+      if (is_string($row)) {
+        $row = ['field' => $row];
+      }
+      if (!is_array($row)) {
+        continue;
+      }
+      $field = trim((string) ($row['field'] ?? ''));
+      if ($field === '') {
+        continue;
+      }
+      $terms = [];
+      foreach ((array) ($row['terms'] ?? []) as $tid) {
+        $tid = (int) $tid;
+        if (!in_array($tid, $terms, TRUE)) {
+          $terms[] = $tid;
+        }
+      }
+      $vids = array_values(array_filter(array_map('strval', (array) ($row['vocabularies'] ?? []))));
+      $rows[] = [
+        'field' => $field,
+        'vocabularies' => $vids,
+        'terms' => $terms,
+      ];
+    }
+    return $rows;
+  }
+
+  /**
+   * Ordre plat des libellés de termes pour le tri multi-albums.
+   *
+   * Les termes sont pris niveau par niveau dans l'ordre configuré. Les
+   * termes du vocabulaire absents de la config (nouveaux termes) sont
+   * ajoutés à la fin dans l'ordre naturel du vocabulaire.
+   *
+   * @return string[]
+   *   Libellés dans l'ordre global (sans doublon).
+   */
+  public function getMultiAlbumGroupingTermOrder(): array {
+    $rows = $this->getMultiAlbumGroupingHierarchy();
+    if (empty($rows)) {
+      return [];
+    }
+    $labels = [];
+    $storage = $this->entityTypeManager->getStorage('taxonomy_term');
+    foreach ($rows as $row) {
+      if (empty($row['terms']) && empty($row['vocabularies'])) {
+        continue;
+      }
+      $seen = [];
+      $tids = $row['terms'];
+      $loaded = !empty($tids)
+        ? $storage->loadMultiple(array_values(array_filter($tids)))
+        : [];
+      foreach ($tids as $tid) {
+        if ($tid === 0) {
+          $label = 'Non classé';
+        }
+        elseif (isset($loaded[$tid])) {
+          $label = strip_tags((string) $loaded[$tid]->label());
+        }
+        else {
+          continue;
+        }
+        $seen[$tid] = TRUE;
+        if ($label !== '' && !isset($labels[$label])) {
+          $labels[$label] = TRUE;
+        }
+      }
+      foreach ($row['vocabularies'] as $vid) {
+        try {
+          $ids = $storage->getQuery()
+            ->accessCheck(FALSE)
+            ->condition('vid', $vid)
+            ->sort('weight')
+            ->sort('name')
+            ->execute();
+          if (empty($ids)) {
+            continue;
+          }
+          foreach ($storage->loadMultiple($ids) as $tid => $term) {
+            if (isset($seen[$tid])) {
+              continue;
+            }
+            $label = strip_tags((string) $term->label());
+            if ($label !== '' && !isset($labels[$label])) {
+              $labels[$label] = TRUE;
+            }
+          }
+        }
+        catch (\Throwable) {
+        }
+      }
+    }
+    return array_keys($labels);
+  }
+
+  /**
+   * Champs de groupement concrets pour le cas multi-albums.
+   *
+   * Les entrées globales [G] (global:<vid>) sont résolues vers le premier
+   * champ réel portant ce vocabulaire (album prioritaire, puis média).
+   *
+   * @return array
+   *   Liste de ['field' => 'node:xxx'|'media:yyy', 'terms' => [tid, ...]].
+   */
+  public function getMultiAlbumGroupingFields(): array {
+    $fields = [];
+    $seen = [];
+    foreach ($this->getMultiAlbumGroupingHierarchy() as $row) {
+      $field = $this->resolveMultiAlbumField($row['field']);
+      if ($field === '' || isset($seen[$field])) {
+        continue;
+      }
+      $seen[$field] = TRUE;
+      $fields[] = [
+        'field' => $field,
+        'terms' => $row['terms'],
+      ];
+    }
+    return $fields;
+  }
+
+  /**
+   * Resolve a multi-album hierarchy entry to a concrete grouping field.
+   */
+  protected function resolveMultiAlbumField(string $field): string {
+    if (!str_starts_with($field, 'global:')) {
+      return $field;
+    }
+    $vid = substr($field, 7);
+    $provider = $this->taxonomyProvider();
+    if (!$provider) {
+      return '';
+    }
+    $fallback = '';
+    foreach ($provider->getAllTaxonomies() as $taxo) {
+      if (empty($taxo['is_taxonomy'])
+        || !in_array($vid, (array) ($taxo['vocabularies'] ?? []), TRUE)) {
+        continue;
+      }
+      if (($taxo['source'] ?? '') === 'node') {
+        return (string) $taxo['prefixed_field'];
+      }
+      if ($fallback === '') {
+        $fallback = (string) $taxo['prefixed_field'];
+      }
+    }
+    return $fallback;
   }
 
   /**

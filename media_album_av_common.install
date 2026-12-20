@@ -179,12 +179,15 @@ function media_album_av_common_update_10001(): string {
 }
 
 /**
- * Renames the media Category field to Moment in the album editor view.
+ * Renames Category identifiers to Moment in the album editor view config.
+ *
+ * @return bool
+ *   TRUE when the view config was changed.
  */
-function media_album_av_common_update_10003(): string {
+function _media_album_av_common_rename_editor_view_category_to_moment(): bool {
   $config = \Drupal::configFactory()->getEditable('views.view.media_album_av_editor');
   if ($config->isNew()) {
-    return t('View media_album_av_editor not found; nothing to do.');
+    return FALSE;
   }
   $data = $config->getRawData();
   $replace = static function ($value) use (&$replace) {
@@ -207,6 +210,92 @@ function media_album_av_common_update_10003(): string {
     }
     return $value;
   };
-  $config->setData($replace($data))->save();
-  return t('Renamed Category to Moment in the album editor view.');
+  $renamed = $replace($data);
+  if ($renamed === $data) {
+    return FALSE;
+  }
+  $config->setData($renamed)->save();
+  return TRUE;
+}
+
+/**
+ * Renames the media Category field to Moment in the album editor view.
+ */
+function media_album_av_common_update_10003(): string {
+  $config = \Drupal::configFactory()->get('views.view.media_album_av_editor');
+  if ($config->isNew()) {
+    return t('View media_album_av_editor not found; nothing to do.');
+  }
+  if (_media_album_av_common_rename_editor_view_category_to_moment()) {
+    return t('Renamed Category to Moment in the album editor view.');
+  }
+  return t('Album editor view already uses Moment; nothing to rename.');
+}
+
+/**
+ * Restores or repairs the album editor view after the Moment migration.
+ *
+ * On sites where media_album_av_update_10315 deleted the legacy Category
+ * field storage while the view still referenced it, the config dependency
+ * system deleted the view. Its route then disappeared (local tasks and the
+ * dashboard return 500). This update recreates the missing view from the
+ * module's optional config, re-enables it if needed, ensures the current
+ * access permission, and renames any remaining Category identifiers.
+ */
+function media_album_av_common_update_10004(): string {
+  $messages = [];
+  $view_storage = \Drupal::entityTypeManager()->getStorage('view');
+  $view = $view_storage->load('media_album_av_editor');
+
+  if (!$view) {
+    $module_path = \Drupal::service('extension.list.module')->getPath('media_album_av_common');
+    $file_storage = new \Drupal\Core\Config\FileStorage($module_path . '/config/optional');
+    $data = $file_storage->read('views.view.media_album_av_editor');
+    if (!$data) {
+      return t('Could not read views.view.media_album_av_editor from media_album_av_common/config/optional.');
+    }
+    $view = $view_storage->createFromStorageRecord($data);
+    if (!$view->isInstallable()) {
+      return t('Could not restore media_album_av_editor: the node_field_data base table is not available.');
+    }
+    $displays = $view->get('display');
+    $displays['default']['display_options']['access'] = [
+      'type' => 'perm',
+      'options' => ['perm' => 'manage_media_albums'],
+    ];
+    $view->set('display', $displays);
+    $view->trustData()->save();
+    $messages[] = t('Recreated missing media_album_av_editor view.');
+  }
+  else {
+    $changed = FALSE;
+    if (!$view->status()) {
+      $view->enable();
+      $changed = TRUE;
+      $messages[] = t('Re-enabled media_album_av_editor view.');
+    }
+    $displays = $view->get('display');
+    if (($displays['default']['display_options']['access']['options']['perm'] ?? '') !== 'manage_media_albums') {
+      $displays['default']['display_options']['access'] = [
+        'type' => 'perm',
+        'options' => ['perm' => 'manage_media_albums'],
+      ];
+      $view->set('display', $displays);
+      $changed = TRUE;
+      $messages[] = t('Fixed media_album_av_editor view access permission.');
+    }
+    if ($changed) {
+      $view->save();
+    }
+  }
+
+  if (_media_album_av_common_rename_editor_view_category_to_moment()) {
+    $messages[] = t('Renamed Category to Moment in the album editor view.');
+  }
+
+  if ($messages) {
+    \Drupal::service('router.builder')->rebuild();
+  }
+
+  return implode(' ', array_map('strval', $messages)) ?: t('Media album editor view already exists and is healthy.');
 }

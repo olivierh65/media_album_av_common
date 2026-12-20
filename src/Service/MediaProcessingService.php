@@ -271,9 +271,9 @@ class MediaProcessingService {
       $mime = $file->getMimeType() ?? '';
 
       // One local copy of the source, whatever the scheme.
-      [$local_path, $tmp_uri] = $this->localCopy($uri, $mid);
+      [$local_path, $tmp_uri, $local_error] = $this->localCopy($uri, $mid);
       if ($local_path === NULL || !is_file($local_path)) {
-        throw new \RuntimeException('Could not obtain a local copy of ' . $uri);
+        throw new \RuntimeException('Could not obtain a local copy of ' . $uri . ($local_error ? ' (' . $local_error . ')' : ''));
       }
 
       // Video: faststart remux on the local copy, pushed back in place
@@ -376,28 +376,66 @@ class MediaProcessingService {
   }
 
   /**
-   * Returns [local path, temporary URI to clean up (or NULL)].
+   * Returns [local path, temporary URI to clean up (or NULL), error detail].
    */
   protected function localCopy(string $uri, int $mid): array {
     $scheme = \Drupal::service('stream_wrapper_manager')->getScheme($uri);
     if (in_array($scheme, ['private', 'public', 'file'], TRUE)) {
       $real = $this->fileSystem->realpath($uri);
       if ($real !== FALSE && is_file($real)) {
-        return [$real, NULL];
+        return [$real, NULL, NULL];
       }
     }
-    $tmp_uri = 'temporary://media_album_av_processing/' . $mid . '-' . basename($uri);
+    $tmp_dir_uri = 'temporary://media_album_av_processing';
+    $tmp_uri = $tmp_dir_uri . '/' . $mid . '-' . basename($uri);
+
+    // albumav:// : téléchargement S3 direct quand le service est disponible.
+    // Le cache de métadonnées s3fs peut ignorer un objet pourtant présent
+    // dans le bucket, et la copie via le wrapper échoue alors sans détail.
+    if ($scheme === 'albumav' && \Drupal::hasService('media_album_s3.presigned_url_generator')) {
+      $s3_error = NULL;
+      try {
+        $this->fileSystem->prepareDirectory($tmp_dir_uri, FileSystemInterface::CREATE_DIRECTORY | FileSystemInterface::MODIFY_PERMISSIONS);
+        $tmp_dir = $this->fileSystem->realpath($tmp_dir_uri);
+        $generator = \Drupal::service('media_album_s3.presigned_url_generator');
+        if ($tmp_dir !== FALSE && method_exists($generator, 'downloadToFile')) {
+          $dest = $tmp_dir . '/' . $mid . '-' . basename($uri);
+          if ($generator->downloadToFile($uri, $dest) && is_file($dest)) {
+            return [$dest, $tmp_uri, NULL];
+          }
+          $s3_error = 'direct S3 download failed';
+        }
+      }
+      catch (\Throwable $e) {
+        $s3_error = $e->getMessage();
+      }
+      // Fall through to the stream-wrapper copy as a last resort.
+      try {
+        $copied = $this->fileSystem->copy($uri, $tmp_uri, FileExists::Replace);
+        if ($copied) {
+          $real = $this->fileSystem->realpath($copied);
+          if ($real !== FALSE && is_file($real)) {
+            return [$real, $copied, NULL];
+          }
+        }
+      }
+      catch (\Throwable $e) {
+        $s3_error = trim((string) $s3_error . ' / ' . $e->getMessage(), ' /');
+      }
+      return [NULL, NULL, $s3_error ?: 'copy failed'];
+    }
+
     try {
       $copied = $this->fileSystem->copy($uri, $tmp_uri, FileExists::Replace);
     }
-    catch (\Throwable) {
-      return [NULL, NULL];
+    catch (\Throwable $e) {
+      return [NULL, NULL, $e->getMessage()];
     }
     if (!$copied) {
-      return [NULL, NULL];
+      return [NULL, NULL, 'copy failed'];
     }
     $real = $this->fileSystem->realpath($copied);
-    return [$real !== FALSE ? $real : NULL, $copied];
+    return [$real !== FALSE ? $real : NULL, $copied, $real !== FALSE ? NULL : 'realpath failed'];
   }
 
   /**

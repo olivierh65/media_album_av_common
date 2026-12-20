@@ -22,6 +22,9 @@ use Drupal\node\NodeInterface;
  * (+ le pseudo-terme "Non classé", tid 0). Les vocabulaires complets ne
  * sont jamais exposés : seuls les tids portés par les médias de l'album
  * (ou déjà pondérés dans le JSON de groupement) sont retournés.
+ * Exception : les entrées globales [G] (getGlobalTaxonomies) exposent tous
+ * les termes d'un vocabulaire ; elles servent uniquement à la configuration
+ * multi-albums (settings media_album_av), jamais à l'édition d'un album.
  *
  * Le provider transmet l'ensemble des informations structurées
  * (toutes les taxos concernées avec leurs termes utilisés) ; c'est le JS
@@ -30,6 +33,16 @@ use Drupal\node\NodeInterface;
  * - tri ("niveaux") : taxonomie + termes.
  */
 class TaxonomyHierarchyProvider {
+
+  /**
+   * Cache par requête de getAllTaxonomies().
+   */
+  protected ?array $allTaxonomiesCache = NULL;
+
+  /**
+   * Cache par requête de getGlobalTaxonomies().
+   */
+  protected ?array $globalTaxonomiesCache = NULL;
 
   public function __construct(
     protected ConfigFactoryInterface $configFactory,
@@ -63,6 +76,9 @@ class TaxonomyHierarchyProvider {
    *   'is_taxonomy', 'vocabularies'] triée alphabétiquement.
    */
   public function getAllTaxonomies(): array {
+    if ($this->allTaxonomiesCache !== NULL) {
+      return $this->allTaxonomiesCache;
+    }
     $pool = [];
     $seen = [];
     $node_fields = $this->groupingFieldsService->getNodeFields();
@@ -104,7 +120,7 @@ class TaxonomyHierarchyProvider {
       $cmp = ($source_order[$a['source']] ?? 2) <=> ($source_order[$b['source']] ?? 2);
       return $cmp !== 0 ? $cmp : strcasecmp($a['label'], $b['label']);
     });
-    return $pool;
+    return $this->allTaxonomiesCache = $pool;
   }
 
   /**
@@ -115,6 +131,146 @@ class TaxonomyHierarchyProvider {
    */
   public function getAllFields(): array {
     return $this->getAllTaxonomies();
+  }
+
+  /**
+   * Champs de groupement, éventuellement complétés des taxonomies [G].
+   *
+   * Source unique pour les selects : les taxonomies globales sont placées
+   * en tête quand elles sont demandées, puis les champs album/média.
+   *
+   * @param bool $include_globals
+   *   Inclure les entrées globales [G] (une par vocabulaire).
+   *
+   * @return array
+   *   Même structure que getAllTaxonomies(), plus les entrées globales.
+   */
+  public function getGroupingTaxonomies(bool $include_globals = FALSE): array {
+    $taxonomies = $this->getAllTaxonomies();
+    if ($include_globals) {
+      return array_merge($this->getGlobalTaxonomies(), $taxonomies);
+    }
+    return $taxonomies;
+  }
+
+  /**
+   * Options de select [prefixed_field => label] pour les champs de groupement.
+   *
+   * @param bool $include_globals
+   *   Inclure les taxonomies globales [G].
+   * @param bool $taxonomies_only
+   *   Ne garder que les champs de type taxonomie.
+   *
+   * @return array<string, string>
+   *   Options triées dans l'ordre de getGroupingTaxonomies().
+   */
+  public function getGroupingFieldOptions(bool $include_globals = FALSE, bool $taxonomies_only = FALSE): array {
+    $options = [];
+    foreach ($this->getGroupingTaxonomies($include_globals) as $taxo) {
+      if ($taxonomies_only && empty($taxo['is_taxonomy'])) {
+        continue;
+      }
+      $options[$taxo['prefixed_field']] = $taxo['label'];
+    }
+    return $options;
+  }
+
+  /**
+   * Taxonomies globales : une entrée [G] par vocabulaire cible des champs
+   * de taxonomie (node + media).
+   *
+   * Contrairement aux champs de getAllTaxonomies(), une entrée globale
+   * expose TOUS les termes de son vocabulaire (pas seulement ceux utilisés
+   * dans un album). Elle sert à ordonner les termes d'une taxonomie pour
+   * que le tri/regroupement de tous les albums (fancybox) s'appuie sur un
+   * ordre complet et commun.
+   *
+   * @return array
+   *   Liste de ['field_id', 'prefixed_field', 'label', 'source', 'type',
+   *   'is_taxonomy', 'is_global', 'vocabularies'].
+   */
+  public function getGlobalTaxonomies(): array {
+    if ($this->globalTaxonomiesCache !== NULL) {
+      return $this->globalTaxonomiesCache;
+    }
+    $vids = [];
+    foreach ($this->getAllTaxonomies() as $taxo) {
+      if (empty($taxo['is_taxonomy'])) {
+        continue;
+      }
+      foreach ((array) ($taxo['vocabularies'] ?? []) as $vid) {
+        $vid = (string) $vid;
+        if ($vid !== '') {
+          $vids[$vid] = TRUE;
+        }
+      }
+    }
+    if (empty($vids)) {
+      return $this->globalTaxonomiesCache = [];
+    }
+
+    $labels = [];
+    try {
+      $vocabularies = $this->entityTypeManager
+        ->getStorage('taxonomy_vocabulary')
+        ->loadMultiple(array_keys($vids));
+      foreach ($vocabularies as $vid => $vocabulary) {
+        $labels[(string) $vid] = $this->globalTaxonomyLabel((string) $vocabulary->label(), (string) $vid);
+      }
+    }
+    catch (\Throwable) {
+      // Fallback : libellé déduit du champ ou du vid.
+    }
+
+    $globals = [];
+    foreach (array_keys($vids) as $vid) {
+      $vid = (string) $vid;
+      $globals[] = [
+        'field_id' => 'global:' . $vid,
+        'prefixed_field' => 'global:' . $vid,
+        'label' => '[G] ' . ($labels[$vid] ?? $this->globalTaxonomyLabel('', $vid)),
+        'source' => 'global',
+        'type' => 'entity_reference',
+        'is_taxonomy' => TRUE,
+        'is_global' => TRUE,
+        'vocabularies' => [$vid],
+      ];
+    }
+    usort($globals, fn($a, $b) => strcasecmp($a['label'], $b['label']));
+    return $this->globalTaxonomiesCache = $globals;
+  }
+
+  /**
+   * Libellé court d'une taxonomie globale.
+   *
+   * Retire le préfixe historique "Media Album AV " des noms de vocabulaires
+   * (ex. "Media Album AV Event" -> "Event") et retombe sur le libellé du
+   * premier champ taxo du vocabulaire si le nom du vocabulaire est vide.
+   */
+  protected function globalTaxonomyLabel(string $vocabulary_label, string $vid): string {
+    $label = trim((string) preg_replace('/^Media Album AV\s+/i', '', trim($vocabulary_label)));
+    if ($label !== '') {
+      return $label;
+    }
+    foreach ($this->getAllTaxonomies() as $taxo) {
+      if (!empty($taxo['is_taxonomy'])
+        && in_array($vid, (array) ($taxo['vocabularies'] ?? []), TRUE)) {
+        $field_label = trim((string) preg_replace('/^\[[AM]\]\s*/', '', (string) $taxo['label']));
+        if ($field_label !== '') {
+          return $field_label;
+        }
+      }
+    }
+    return $vid;
+  }
+
+  /**
+   * Tous les tids (hors pseudo-terme 0) d'un vocabulaire.
+   *
+   * @return int[]
+   */
+  public function getAllTermIds(string $vid): array {
+    return array_map('intval', array_keys($this->loadTermLabels([$vid])));
   }
 
   /**
@@ -309,15 +465,26 @@ class TaxonomyHierarchyProvider {
     // Index des champs connus (tous, pas seulement les taxos).
     $fields_by_key = [];
     foreach ($this->getAllTaxonomies() as $taxo) {
-      $fields_by_key[$taxo['source'] . ':' . $taxo['field_id']] = $taxo;
+      $fields_by_key[$taxo['prefixed_field']] = $taxo;
       $fields_by_key[$taxo['field_id']] ??= $taxo;
     }
 
     $levels = [];
     $position = 1;
+    // Clé = champ PRÉFIXÉ (node:xxx / media:xxx) et non le field_id nu :
+    // deux champs homonymes album + média doivent rester distinguables
+    // (sinon l'un disparaît du réservoir dès que l'autre est utilisé comme
+    // niveau).
     $used_fields = [];
     foreach ($album_levels as $entry) {
-      $prefixed = $entry['field'];
+      $prefixed = (string) $entry['field'];
+      // Les anciens niveaux globaux [G] ne sont plus édités dans la
+      // hiérarchie d'un album (le multi-albums se configure dans les
+      // settings de media_album_av).
+      if (str_starts_with($prefixed, 'global:')) {
+        continue;
+      }
+
       $field_id = (string) preg_replace('/^(node|media):/', '', $prefixed);
       $source = str_starts_with($prefixed, 'media:') ? 'media' : 'node';
       $known = $fields_by_key[$prefixed] ?? $fields_by_key[$field_id] ?? NULL;
@@ -343,7 +510,7 @@ class TaxonomyHierarchyProvider {
         'is_taxonomy' => $is_taxonomy,
         'terms' => $terms,
       ];
-      $used_fields[$field_id] = TRUE;
+      $used_fields[$prefixed] = TRUE;
       $position++;
     }
 
@@ -351,7 +518,7 @@ class TaxonomyHierarchyProvider {
     // (champs taxo uniquement, [] sinon).
     $pool = [];
     foreach ($this->getAllTaxonomies() as $taxo) {
-      if (isset($used_fields[$taxo['field_id']])) {
+      if (isset($used_fields[$taxo['prefixed_field']])) {
         continue;
       }
       $taxo['terms'] = $taxo['is_taxonomy'] ? $this->getTerms(
@@ -374,7 +541,7 @@ class TaxonomyHierarchyProvider {
         $this->getUsedTermIds($album, $taxo['source'], $taxo['field_id']),
         $global_term_orders[$taxo['field_id']] ?? []
       ) : [];
-      $taxo['in_levels'] = isset($used_fields[$taxo['field_id']]);
+      $taxo['in_levels'] = isset($used_fields[$taxo['prefixed_field']]);
       $taxonomies[] = $taxo;
     }
 
@@ -391,7 +558,8 @@ class TaxonomyHierarchyProvider {
    * Niveaux de groupement stockés sur l'album (JSON field).
    *
    * @return array
-   *   Liste de ['field' => 'node:xxx'|'media:yyy', 'terms' => [tid => weight]].
+   *   Liste de ['field' => 'node:xxx'|'media:yyy'|'global:vid',
+   *   'terms' => [tid => weight]].
    */
   public function getAlbumLevels(NodeInterface $album): array {
     $field_name = $this->getGroupingFieldName();

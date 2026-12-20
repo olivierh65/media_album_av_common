@@ -81,8 +81,9 @@ class HierarchyTermsController extends ControllerBase {
     // Poids album éventuels (ordre déjà enregistré dans le JSON).
     $album_weights = [];
     foreach ($this->provider->getAlbumLevels($node) as $level) {
-      if ($level['field'] === $prefixed_field
-        || preg_replace('/^(node|media):/', '', $level['field']) === $field_id) {
+      $level_field = (string) ($level['field'] ?? '');
+      if ($level_field === $prefixed_field
+        || preg_replace('/^(node|media):/', '', $level_field) === $field_id) {
         $album_weights = $level['terms'] ?? [];
         break;
       }

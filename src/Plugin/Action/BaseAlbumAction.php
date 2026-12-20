@@ -1679,21 +1679,6 @@ abstract class BaseAlbumAction extends ConfigurableActionBase implements Contain
         }
       }
     }
-
-    // Auto-populate event_group text field from the parent term of the event.
-    if ($media->hasField('field_media_album_av_event') && $media->hasField('field_media_album_av_event_group')) {
-      $event_field = $media->get('field_media_album_av_event');
-      if (!$event_field->isEmpty()) {
-        $event_tid = $event_field->target_id;
-        $parents = $this->entityTypeManager
-          ->getStorage('taxonomy_term')
-          ->loadParents($event_tid);
-        if (!empty($parents)) {
-          $parent_term = reset($parents);
-          $media->set('field_media_album_av_event_group', $parent_term->label());
-        }
-      }
-    }
   }
 
   /**
@@ -1875,7 +1860,7 @@ abstract class BaseAlbumAction extends ConfigurableActionBase implements Contain
       ->loadMultiple();
 
     foreach ($media_types as $media_type_id => $media_type) {
-      foreach (['category_fields', 'author_fields'] as $config_key) {
+      foreach (['moment_fields', 'author_fields'] as $config_key) {
         $field_cfg = $config->get($config_key . '.' . $media_type_id);
         if ($field_cfg && ($field_cfg['field_name'] ?? '') === $field_name) {
           return (bool) ($field_cfg['autocreate'] ?? FALSE);

@@ -16,12 +16,12 @@ The module pre-configures the following fields for grouping:
 - **Title**: Node title (string)
 - **Event**: Event taxonomy reference (av_events bundle)
 - **Season**: Season taxonomy reference (av_season bundle)
-- **Category**: Category taxonomy reference (av_categorie bundle)
+- **Moment**: Moment taxonomy reference (media_album_av_moment vocabulary)
 
 #### Media Fields (from Media entity)
 - **Media Name**: Media entity name (string)
 - **Media Type**: Media bundle type (string)
-- **Media Category**: Media category taxonomy reference (av_categorie bundle)
+- **Media Moment**: Media moment taxonomy reference (media_album_av_moment vocabulary)
 
 ### Customizing Fields
 
@@ -47,7 +47,7 @@ To create a view with grouping:
 2. Set the **Format** to "Media Album Light Table"
 3. Under **Advanced > Other > Grouping**, configure your grouping levels:
    - Level 0 (first grouping): Select a primary field (e.g., Event)
-   - Level 1 (second grouping): Select a secondary field (e.g., Category)
+   - Level 1 (second grouping): Select a secondary field (e.g., Moment)
    - Continue as needed up to the maximum allowed levels
 
 4. The selected fields must be in the available fields list
@@ -76,10 +76,10 @@ $field_config = $service->getField('field_media_album_av_event', 'node');
 $options = $service->getFieldOptions();
 
 // Validate a field
-$is_valid = $service->isValidField('field_media_album_av_category');
+$is_valid = $service->isValidField('field_media_album_av_moment');
 
 // Get field source (node or media)
-$source = $service->getFieldSource('field_media_album_av_category');
+$source = $service->getFieldSource('field_media_album_av_moment');
 ```
 
 ## Configuration File

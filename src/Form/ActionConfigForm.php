@@ -422,6 +422,15 @@ class ActionConfigForm extends FormBase {
               'trigger', ['phashHighlightResponse']
             ));
           }
+          else {
+            // Action d'édition (ex. "Edit media (grouped)") : les valeurs des
+            // médias ont changé sans déplacement ni tri. Demander au JS de
+            // recharger uniquement la light table pour refléter ces valeurs.
+            $response->addCommand(new InvokeCommand(
+              '.media-light-table-execute-action[data-album-grp="' . $album_grp . '"]',
+              'trigger', ['refreshLightTableResponse']
+            ));
+          }
 
           // Fermer la modal EN DERNIER après tous les triggers et settings.
           $response->addCommand(new CloseModalDialogCommand());

@@ -76,12 +76,12 @@ class AlbumEditableFieldsService {
    * Whether creating new taxonomy terms is allowed for a media field.
    *
    * Mirrors the ecosystem rule used by the step-2 forms: the module
-   * settings autocreate flags (category_fields/author_fields per media
+   * settings autocreate flags (moment_fields/author_fields per media
    * type) OR the field handler_settings auto_create flag.
    */
   public function isAutocreateAllowed(string $bundle, string $field_name): bool {
     $settings = $this->configFactory->get('media_album_av.settings');
-    foreach (['category_fields', 'author_fields'] as $config_key) {
+    foreach (['moment_fields', 'author_fields'] as $config_key) {
       $field_cfg = $settings->get($config_key . '.' . $bundle);
       if (is_array($field_cfg) && (($field_cfg['field_name'] ?? '') === $field_name)) {
         if (!empty($field_cfg['autocreate'])) {
@@ -176,12 +176,11 @@ class AlbumEditableFieldsService {
 
       // Types of fields to exclude (main media content).
       $excluded_field_types = ['image', 'file', 'video_file', 'audio_file', 'document'];
-      // Specific field names to exclude (e.g. event group that is deducted from event media).
+      // Specific field names to exclude.
       // The gallery visibility flag is managed per media (light table eye icon),
       // never bulk-applied: a bulk form would otherwise overwrite individual
       // choices with the form default (unchecked = hidden).
       $excluded_field_names = [
-        'field_media_album_av_event_group',
         'field_media_album_av_in_gallery',
       ];
       // Load fields from ALL acceptable media bundles and group by designation.

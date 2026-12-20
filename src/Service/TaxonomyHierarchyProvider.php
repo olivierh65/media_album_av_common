@@ -546,7 +546,7 @@ class TaxonomyHierarchyProvider {
    * Convertit un field_id nu vers le format préfixé du JSON album.
    */
   protected function toPrefixedField(string $field_id): string {
-    $media_hints = ['author', 'auteur', 'category', 'categorie', 'event'];
+    $media_hints = ['author', 'auteur', 'moment', 'event'];
     foreach ($media_hints as $hint) {
       if (str_contains(strtolower($field_id), $hint)) {
         return 'media:' . $field_id;

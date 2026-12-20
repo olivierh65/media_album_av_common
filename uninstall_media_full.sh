@@ -51,7 +51,8 @@ $DRUSH sql-query "DELETE FROM drupal_taxonomy_term_field_data WHERE vid IN ('med
 $DRUSH sql-query "DELETE FROM drupal_taxonomy_term_data WHERE vid IN ('media_album_av_folders', 'media_album_av_event');"
 # Suppression des vocabulaires via l'API Drupal
 $DRUSH eval "
-\$vocabularies = ['media_album_av_authors', 'media_album_av_category', 'media_album_av_event', 'media_album_av_folders'];
+\$vocabularies = ['media_album_av_authors', 'media_album_av_moment', 'media_album_av_event',
+    'media_album_av_event_group', 'media_album_av_folders'];
 foreach (\$vocabularies as \$vid) {
   \$vocab = Drupal\taxonomy\Entity\Vocabulary::load(\$vid);
   if (\$vocab) {

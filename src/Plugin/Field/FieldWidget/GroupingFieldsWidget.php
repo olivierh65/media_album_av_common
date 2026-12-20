@@ -160,7 +160,7 @@ class GroupingFieldsWidget extends WidgetBase implements ContainerFactoryPluginI
     $element['grouping_fieldset'] = [
       '#type' => 'details',
       '#title' => $this->t('Define grouping hierarchy'),
-      '#open' => TRUE,
+      '#open' => FALSE,
       '#element_validate' => [[static::class, 'validateGroupingFieldset']],
     ];
 

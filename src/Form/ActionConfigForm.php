@@ -987,8 +987,8 @@ class ActionConfigForm extends FormBase {
           $vocabulary_id = NULL;
           $should_autocreate = FALSE;
 
-          // Vérifier category_fields ET author_fields.
-          foreach (['category_fields', 'author_fields'] as $config_key) {
+          // Vérifier moment_fields ET author_fields.
+          foreach (['moment_fields', 'author_fields'] as $config_key) {
             $field_cfg = $config->get($config_key . '.' . $media_type_id);
             if ($field_cfg && ($field_cfg['field_name'] ?? '') === $field_name) {
               $should_autocreate = (bool) ($field_cfg['autocreate'] ?? FALSE);

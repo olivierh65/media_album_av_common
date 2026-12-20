@@ -24,7 +24,7 @@ Cocher les types souhaités masquera automatiquement les autres médias.
 L'interface propose **3 niveaux de regroupement** :
 
 ```
-Level 1 ▼ [Category    ]
+Level 1 ▼ [Moment      ]
 Level 2 ▼ [Author      ]  ← Apparaît seulement si Level 1 a une valeur
 Level 3 ▼ [Date        ]  ← Apparaît seulement si Level 2 a une valeur
 ```
@@ -33,19 +33,19 @@ Level 3 ▼ [Date        ]  ← Apparaît seulement si Level 2 a une valeur
 
 ```javascript
 // Exemple 1: Un seul niveau
-Level 1 = "Category"
+Level 1 = "Moment"
 Level 2 = ""  (vide)
 Level 3 = ""  (vide)
 → Affichage: [Média groupés par Catégorie]
 
 // Exemple 2: Deux niveaux
-Level 1 = "Category"
+Level 1 = "Moment"
 Level 2 = "Author"
 Level 3 = ""
 → Affichage: [Catégorie] → [Auteur] → [Médias]
 
 // Exemple 3: Trois niveaux
-Level 1 = "Category"
+Level 1 = "Moment"
 Level 2 = "Author"
 Level 3 = "Date"
 → Affichage: [Catégorie] → [Auteur] → [Date] → [Médias]
@@ -75,7 +75,7 @@ Le système déclenche deux événements personnalisés :
 document.addEventListener('mediaLightTableGroupingChanged', function(e) {
   console.log(e.detail.grouping_criteria);
   // [
-  //   { level: 0, field: 'field_category' },
+  //   { level: 0, field: 'field_moment' },
   //   { level: 1, field: 'field_author' }
   // ]
 });
@@ -94,7 +94,7 @@ document.addEventListener('mediaLightTableGroupingReset', function(e) {
 $grouping = [
   0 => [
     'level' => 0,
-    'field' => 'field_category',
+    'field' => 'field_moment',
   ],
   1 => [
     'level' => 1,

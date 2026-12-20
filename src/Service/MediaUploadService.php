@@ -338,7 +338,11 @@ class MediaUploadService {
       // the usual destination naming avoids collisions.
       $remote_status = $this->resolveRemoteFileStatus();
       if ($remote_status !== NULL) {
-        $status = $remote_status->getStatus($candidate_uri);
+        // Exact-key HeadObject when available: a duplicate check only needs
+        // this one candidate file, not a full listing of the folder.
+        $status = method_exists($remote_status, 'getFileStatus')
+          ? $remote_status->getFileStatus($candidate_uri)
+          : $remote_status->getStatus($candidate_uri);
         $existing_size = ($status['known'] && $status['exists'] === TRUE && !$status['is_directory'])
           ? $status['size']
           : FALSE;

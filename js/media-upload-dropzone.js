@@ -17,6 +17,60 @@
 (function (Drupal, $) {
   "use strict";
 
+  // Duplicate pre-checks are full Drupal requests, one per added file.
+  // A recursive folder drop can add hundreds of files at once: firing
+  // them all in parallel exhausts the PHP worker pool and the hosting
+  // answers 508 "Resource Limit Is Reached" (CloudLinux entry
+  // processes), which then also blocks the real uploads. Keep only a
+  // couple of checks in flight and back off briefly after a 508.
+  var duplicateCheckQueue = [];
+  var duplicateChecksInFlight = 0;
+  var duplicateCheckCooldownUntil = 0;
+  var duplicateCheckTimer = null;
+  var DUPLICATE_CHECK_CONCURRENCY = 2;
+  var DUPLICATE_CHECK_COOLDOWN_MS = 3000;
+
+  function drainDuplicateCheckQueue() {
+    if (!duplicateCheckQueue.length || duplicateChecksInFlight >= DUPLICATE_CHECK_CONCURRENCY) {
+      return;
+    }
+    var wait = duplicateCheckCooldownUntil - Date.now();
+    if (wait > 0) {
+      if (!duplicateCheckTimer) {
+        duplicateCheckTimer = window.setTimeout(function () {
+          duplicateCheckTimer = null;
+          drainDuplicateCheckQueue();
+        }, wait);
+      }
+      return;
+    }
+    var job = duplicateCheckQueue.shift();
+    duplicateChecksInFlight++;
+    var resourceLimited = false;
+    job
+      .request()
+      .done(function (response) {
+        job.result(response);
+      })
+      .fail(function (xhr) {
+        resourceLimited = !!(xhr && xhr.status === 508);
+        // Fail open: the server re-checks duplicates before storing.
+        job.result(null);
+      })
+      .always(function () {
+        duplicateChecksInFlight--;
+        if (resourceLimited) {
+          duplicateCheckCooldownUntil = Date.now() + DUPLICATE_CHECK_COOLDOWN_MS;
+        }
+        drainDuplicateCheckQueue();
+      });
+  }
+
+  function scheduleDuplicateCheck(request, result) {
+    duplicateCheckQueue.push({ request: request, result: result });
+    drainDuplicateCheckQueue();
+  }
+
   var MediaUploadDropzone = {
     /**
      * Returns the relative folder path of a file, if any.
@@ -548,25 +602,24 @@
           var data = typeof options.duplicateData === "function"
             ? options.duplicateData.call(this, file)
             : { filename: file.name, file_size: file.size };
-          $.ajax({
-            url: options.duplicateCheckUrl,
-            type: "POST",
-            dataType: "json",
-            data: data,
-            headers: { "X-Requested-With": "XMLHttpRequest" },
-          })
-            .done((response) => {
-              if (response.exists) {
-                file.isDuplicate = true;
-                helpers.setFileStatus(file, "error", response.message || Drupal.t("This file already exists"), true, dropzone);
-                done("");
-              } else {
-                done();
-              }
-            })
-            .fail(() => {
-              done();
+          scheduleDuplicateCheck(function () {
+            return $.ajax({
+              url: options.duplicateCheckUrl,
+              type: "POST",
+              dataType: "json",
+              data: data,
+              timeout: 30000,
+              headers: { "X-Requested-With": "XMLHttpRequest" },
             });
+          }, function (response) {
+            if (response && response.exists) {
+              file.isDuplicate = true;
+              helpers.setFileStatus(file, "error", response.message || Drupal.t("This file already exists"), true, dropzone);
+              done("");
+            } else {
+              done();
+            }
+          });
         },
 
         sending: function (file, xhr, formData) {

@@ -1,4 +1,9 @@
 services:
+  media_album_av_common.litespeed_image_cache:
+    class: Drupal\media_album_av_common\EventSubscriber\LiteSpeedImageCacheSubscriber
+    tags:
+      - { name: event_subscriber }
+
   media_album_av_common.field_widget_factory:
     class: Drupal\media_album_av_common\Service\FieldWidgetFactory
     arguments:

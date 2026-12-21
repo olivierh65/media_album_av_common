@@ -114,6 +114,7 @@ class GroupingFieldsWidget extends WidgetBase implements ContainerFactoryPluginI
       ?? 'field_media_album_av_description';
     $selected_caption_field = $this->captionFieldsProvider->resolveCaptionFieldKey($caption_field_options, $default_caption_field, CaptionFieldsProvider::SOURCE_ALBUM);
     $selected_media_caption_field = '';
+    $selected_light_table_style = '';
 
     foreach ($items as $item) {
       if (empty($item->value)) {
@@ -135,7 +136,26 @@ class GroupingFieldsWidget extends WidgetBase implements ContainerFactoryPluginI
           $selected_media_caption_field = $resolved_media;
         }
       }
+
+      if (!empty($config_data['light_table_style'])) {
+        $selected_light_table_style = (string) $config_data['light_table_style'];
+      }
     }
+
+    // Single derivative used by the light table for every zoom level.
+    // Rendered first so it sits right below the "Media" fieldset of the
+    // album form.
+    $image_style_options = [];
+    foreach (\Drupal::entityTypeManager()->getStorage('image_style')->loadMultiple() as $image_style) {
+      $image_style_options[$image_style->id()] = $image_style->label();
+    }
+    $element['light_table_style'] = [
+      '#type' => 'select',
+      '#title' => $this->t('Light table image style'),
+      '#options' => ['' => $this->t('- None -')] + $image_style_options,
+      '#default_value' => isset($image_style_options[$selected_light_table_style]) ? $selected_light_table_style : '',
+      '#description' => $this->t('Derivative used for thumbnails in the media light table. Falls back to the global setting when empty.'),
+    ];
 
     $element['caption_field'] = [
       '#type' => 'select',
@@ -388,6 +408,11 @@ class GroupingFieldsWidget extends WidgetBase implements ContainerFactoryPluginI
     $media_caption_field = $values['media_caption_field'] ?? '';
     if (!empty($media_caption_field)) {
       $result[] = ['value' => json_encode(['media_caption_field' => $media_caption_field])];
+    }
+
+    $light_table_style = $values['light_table_style'] ?? '';
+    if (!empty($light_table_style)) {
+      $result[] = ['value' => json_encode(['light_table_style' => $light_table_style])];
     }
 
     return $result;

@@ -187,7 +187,7 @@
                     <div class="media-wrapper">
                       {% if media.thumbnail %}
                         <div class="media-thumbnail">
-                          <img src="{{ media.thumbnail }}" alt="{{ media.title }}" />
+                          <img src="{{ media.thumbnail }}" alt="{{ media.title }}" loading="lazy" decoding="async" />
                           {% if media.mime_type %}
                             <div class="media-type-badge">
                               {% if media.mime_type starts with 'video' %}
@@ -256,7 +256,7 @@
                             <div class="media-wrapper">
                               {% if media.thumbnail %}
                                 <div class="media-thumbnail">
-                                  <img src="{{ media.thumbnail }}" alt="{{ media.title }}" />
+                                  <img src="{{ media.thumbnail }}" alt="{{ media.title }}" loading="lazy" decoding="async" />
                                   {% if media.mime_type %}
                                     <div class="media-type-badge">
                                       {% if media.mime_type starts with 'video' %}

@@ -70,14 +70,6 @@ action-config-status:
     theme:
       css/action-config-status.css: {}
 
-
-image-throttle:
-  version: 1.x
-  js:
-    js/image-throttle.js: {}
-  dependencies:
-    - core/drupal
-
 # Dropzone.js (CDN) - canonical definition, shared by media_drop and the
 # light-table album upload. media_drop/dropzone now depends on this one.
 dropzone:

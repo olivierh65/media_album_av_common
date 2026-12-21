@@ -1278,12 +1278,18 @@ class MediaSaver {
    *   Without the field the pipeline stays fully synchronous. Callers
    *   that need the historical synchronous behaviour (import/export)
    *   simply leave this FALSE.
+   * @param callable|null $before_store
+   *   Optional callback invoked with ($local_path, $target_uri) once the
+   *   local file is final (EXIF rotation / faststart applied) and before it
+   *   is copied to the target scheme. The album upload uses it to generate
+   *   image derivatives from the local file instead of reading the original
+   *   back from S3. Exceptions are logged and never block the upload.
    *
    * @return array
    *   ['file' => FileInterface|null, 'thumbnail_file' => FileInterface|null,
    *   'media' => MediaInterface|null].
    */
-  public function saveMediaFromLocal(string $local_path, string $target_uri, ?string $local_thumbnail_path, ?string $thumbnail_uri, string $bundle, string $name, int $status, string $source_field = '', array $fields = [], bool $replace = FALSE, bool $defer = FALSE): array {
+  public function saveMediaFromLocal(string $local_path, string $target_uri, ?string $local_thumbnail_path, ?string $thumbnail_uri, string $bundle, string $name, int $status, string $source_field = '', array $fields = [], bool $replace = FALSE, bool $defer = FALSE, ?callable $before_store = NULL): array {
     $result = ['file' => NULL, 'thumbnail_file' => NULL, 'media' => NULL];
 
     if ($source_field === '') {
@@ -1331,6 +1337,20 @@ class MediaSaver {
       // 0b. Faststart MP4/MOV : moov en tête (remux -c copy, sans ré-encodage)
       // pour un démarrage de lecture immédiat. Avant la copie vers la cible.
       $this->applyFaststart($local_path);
+    }
+
+    // 0c. Optional work on the final local file, before it is pushed to the
+    // target scheme (e.g. image derivatives generated from the upload).
+    if ($before_store !== NULL) {
+      try {
+        $before_store($local_path, $target_uri);
+      }
+      catch (\Throwable $e) {
+        $this->albumLog('warning', 'Pre-store callback failed for @uri: @msg.', [
+          '@uri' => $target_uri,
+          '@msg' => $e->getMessage(),
+        ]);
+      }
     }
 
     // 1. File entity for the (possibly rotated) staging file.

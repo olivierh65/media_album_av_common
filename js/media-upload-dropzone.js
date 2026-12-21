@@ -560,7 +560,7 @@
         parallelUploads: 1,
         chunking: true,
         forceChunking: true,
-        chunkSize: 2 * 1024 * 1024,
+        chunkSize: options.chunkSize || 2 * 1024 * 1024,
         retryChunks: true,
         retryChunksLimit: 3,
         createImageThumbnails: true,

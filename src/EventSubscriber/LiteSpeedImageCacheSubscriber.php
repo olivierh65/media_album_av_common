@@ -34,7 +34,19 @@ class LiteSpeedImageCacheSubscriber implements EventSubscriberInterface {
     if (!str_starts_with($content_type, 'image/')) {
       return;
     }
-    $response->headers->set('X-LiteSpeed-Cache-Control', 'private, max-age=3600');
+
+    $max_age = 3600;
+    $cache_control = (string) $response->headers->get('Cache-Control');
+    // LiteSpeed never stores a no-cache response, even when
+    // X-LiteSpeed-Cache-Control asks for it. Private image downloads are
+    // served with max-age=0 by the file/image controllers: relax only those,
+    // keep any deliberate longer cache.
+    if ($cache_control === '' || str_contains($cache_control, 'no-cache') || str_contains($cache_control, 'max-age=0')) {
+      $response->headers->set('Cache-Control', 'private, max-age=' . $max_age . ', must-revalidate');
+      $response->headers->set('Expires', gmdate('D, d M Y H:i:s', time() + $max_age) . ' GMT');
+    }
+
+    $response->headers->set('X-LiteSpeed-Cache-Control', 'private, max-age=' . $max_age);
     // Required so LiteSpeed keeps one cache entry per session instead of
     // sharing a private response between users.
     $response->setVary('Cookie', FALSE);

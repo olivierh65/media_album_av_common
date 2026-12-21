@@ -570,6 +570,32 @@ class AlbumGroupingConfigService {
   }
 
   /**
+   * Get the light table image style configuration stored on an album node.
+   *
+   * Reads the dedicated field_mav_light_table_style field first, then falls
+   * back to the light_table_style key of the grouping configuration, and
+   * finally (optionally) to the global media_album_av.settings value.
+   *
+   * @param \Drupal\node\NodeInterface $album_node
+   *   The album node.
+   * @param bool $fallback_to_default
+   *   Whether to fall back to the global setting when the album has none.
+   *
+   * @return string
+   *   The image style ID, or empty string when unset.
+   */
+  public function getNodeLightTableStyleConfig(NodeInterface $album_node, bool $fallback_to_default = TRUE): string {
+    $style = $this->getNodeStyleConfig($album_node, 'field_mav_light_table_style', 'light_table_style', [], FALSE);
+    if ($style === '' && $fallback_to_default) {
+      $style = (string) (\Drupal::config('media_album_av.settings')->get('prefered_light_table_style') ?? '');
+      if ($style !== '' && !ImageStyle::load($style)) {
+        return '';
+      }
+    }
+    return $style;
+  }
+
+  /**
    * Shared implementation for the node image/thumbnail style getters.
    *
    * Reads the dedicated field first, then falls back to the legacy grouping

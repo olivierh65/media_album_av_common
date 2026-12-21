@@ -418,6 +418,13 @@ function media_album_av_common_resolve_private_source_uri(string $uri): ?string 
   if (in_array('..', $parts, TRUE)) {
     return NULL;
   }
+  // Homogeneous layout of generated thumbnails: derivatives live under
+  // albumav_thumbnails/styles/{style}/{path} while their source keeps its
+  // own path below the thumbnail root.
+  if (($parts[0] ?? '') === 'albumav_thumbnails' && ($parts[1] ?? '') === 'styles') {
+    $source_target = implode('/', array_slice($parts, 3));
+    return $source_target === '' ? NULL : 'private://albumav_thumbnails/' . $source_target;
+  }
   $offset = in_array($parts[0] ?? '', ['albumav_thumbnails', 'thumbnails'], TRUE) ? 1 : 0;
   if (($parts[$offset] ?? '') !== 'styles') {
     return $uri;

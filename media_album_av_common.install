@@ -299,3 +299,59 @@ function media_album_av_common_update_10004(): string {
 
   return implode(' ', array_map('strval', $messages)) ?: t('Media album editor view already exists and is healthy.');
 }
+
+/**
+ * Moves image style derivatives of generated thumbnails to one layout.
+ *
+ * The image system wrote them to
+ * private://styles/{style}/private/albumav_thumbnails/{path}; they now live
+ * in private://albumav_thumbnails/styles/{style}/{path}, next to the other
+ * thumbnail derivatives.
+ */
+function media_album_av_common_update_10005(): string {
+  $file_system = \Drupal::service('file_system');
+  $legacy_root = $file_system->realpath('private://styles');
+  $moved = 0;
+  $skipped = 0;
+
+  if ($legacy_root === FALSE || !is_dir($legacy_root)) {
+    return (string) t('No legacy thumbnail derivative directory to migrate.');
+  }
+
+  $pattern = '#^' . preg_quote(str_replace('\\', '/', $legacy_root), '#') . '/([^/]+)/private/albumav_thumbnails/(.+)$#';
+  $paths = [];
+  $iterator = new \RecursiveIteratorIterator(
+    new \RecursiveDirectoryIterator($legacy_root, \FilesystemIterator::SKIP_DOTS)
+  );
+  foreach ($iterator as $file) {
+    if ($file->isFile() && preg_match($pattern, str_replace('\\', '/', $file->getPathname()))) {
+      $paths[] = $file->getPathname();
+    }
+  }
+
+  foreach ($paths as $path) {
+    preg_match($pattern, str_replace('\\', '/', $path), $matches);
+    $target = 'private://albumav_thumbnails/styles/' . $matches[1] . '/' . $matches[2];
+    if (file_exists($target)) {
+      $skipped++;
+      continue;
+    }
+    $directory = $file_system->dirname($target);
+    if (!$file_system->prepareDirectory($directory, \Drupal\Core\File\FileSystemInterface::CREATE_DIRECTORY)) {
+      $skipped++;
+      continue;
+    }
+    try {
+      $file_system->move($path, $target, \Drupal\Core\File\FileExists::Rename);
+      $moved++;
+    }
+    catch (\Throwable $e) {
+      $skipped++;
+    }
+  }
+
+  return (string) t('Thumbnail derivatives moved: @moved, already present or failed: @skipped.', [
+    '@moved' => $moved,
+    '@skipped' => $skipped,
+  ]);
+}

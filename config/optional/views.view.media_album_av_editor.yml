@@ -973,7 +973,7 @@ display:
               rendered_strip: true
           columns: '6'
           gap: 10px
-          image_thumbnail_style: medium
+          image_thumbnail_style: large
           justify: flex-start
           align: stretch
           responsive: 1

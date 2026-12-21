@@ -117,6 +117,19 @@ class DerivativePlacementService {
   public function getDerivativeUri(ImageStyleInterface $style, string $source_uri, ?int $album_id = NULL): string {
     $core_uri = $style->buildUri($source_uri);
 
+    $album_id = $this->resolveAlbumId($album_id, $source_uri);
+    $root = $this->isLocal($album_id)
+      ? 'private://' . self::LOCAL_THUMBNAIL_DIRECTORY
+      : 'albumav://' . self::S3_THUMBNAIL_DIRECTORY;
+
+    // Sources already stored in the thumbnail root (generated video and
+    // media thumbnails) share a single layout: every derivative lives under
+    // {root}/styles/{style}/{relative path}.
+    $relative = $this->getThumbnailRelativePath($source_uri);
+    if ($relative !== NULL) {
+      return $root . '/styles/' . $style->id() . '/' . $relative;
+    }
+
     if (StreamWrapperManager::getScheme($source_uri) !== 'albumav') {
       return $core_uri;
     }
@@ -126,13 +139,41 @@ class DerivativePlacementService {
       return $core_uri;
     }
 
-    $album_id = $this->resolveAlbumId($album_id, $source_uri);
-
     if ($this->isLocal($album_id)) {
       return 'private://' . self::LOCAL_THUMBNAIL_DIRECTORY . '/' . $target;
     }
 
     return 'albumav://' . self::S3_THUMBNAIL_DIRECTORY . '/' . $target;
+  }
+
+  /**
+   * Returns the path of a URI relative to a thumbnail storage root.
+   *
+   * Generated thumbnails live under private://albumav_thumbnails (local) or
+   * albumav://thumbnails (S3); their derivatives must stay in the same tree.
+   *
+   * @param string $uri
+   *   The file URI.
+   *
+   * @return string|null
+   *   The path below the root (e.g. "video/2026-11/clip-abc.png"), or NULL
+   *   when the URI is not stored in a thumbnail root.
+   */
+  public function getThumbnailRelativePath(string $uri): ?string {
+    $target = (string) StreamWrapperManager::getTarget($uri);
+    if ($target === '') {
+      return NULL;
+    }
+    foreach ([
+      'private://' . self::LOCAL_THUMBNAIL_DIRECTORY,
+      'albumav://' . self::S3_THUMBNAIL_DIRECTORY,
+    ] as $root_uri) {
+      $root_target = (string) StreamWrapperManager::getTarget($root_uri);
+      if ($root_target !== '' && str_starts_with($target, $root_target . '/')) {
+        return substr($target, strlen($root_target) + 1);
+      }
+    }
+    return NULL;
   }
 
   /**

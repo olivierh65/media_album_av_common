@@ -174,11 +174,18 @@ class MoveMediaToAlbumAction extends BaseAlbumAction {
     ]), NULL, ['type' => $done > 0 ? 'status' : ($skipped > 0 ? 'warning' : 'error')]
     );
 
+    $counts = [
+      'done' => $done,
+      'skipped' => $skipped,
+      'errors' => $no_entity + $no_media + $no_album,
+    ];
+
     if ($done > 0) {
       return [
         'status' => 'success',
         'response' => $response,
         'moved_ids' => $moved_ids,
+        'counts' => $counts,
       ];
     }
     elseif ($skipped > 0) {
@@ -186,6 +193,7 @@ class MoveMediaToAlbumAction extends BaseAlbumAction {
         'status' => 'warning',
         'response' => $response,
         'moved_ids' => $moved_ids,
+        'counts' => $counts,
       ];
     }
     else {
@@ -193,6 +201,7 @@ class MoveMediaToAlbumAction extends BaseAlbumAction {
         'status' => 'error',
         'response' => $response,
         'moved_ids' => $moved_ids,
+        'counts' => $counts,
       ];
     }
 

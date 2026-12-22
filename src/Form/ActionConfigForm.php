@@ -17,6 +17,9 @@ use Drupal\Core\Ajax\InvokeCommand;
 use Drupal\Core\Action\ActionManager;
 use Drupal\media_album_av_common\Traits\TaxonomyTrait;
 use Drupal\Core\Ajax\SettingsCommand;
+use Drupal\Core\Ajax\RedirectCommand;
+use Drupal\Core\Batch\BatchBuilder;
+use Drupal\media_album_av_common\Batch\MoveToAlbumBatch;
 
 /**
  * Form for configuring media album actions.
@@ -38,6 +41,14 @@ class ActionConfigForm extends FormBase {
     'add_to_album',
     'media_drop_extract_exif',
   ];
+
+  /**
+   * Selection size above which the move runs in the Batch API.
+   *
+   * Below it the action stays synchronous (instant in-place feedback); above
+   * it, one AJAX request would hit the gateway timeout.
+   */
+  private const MOVE_BATCH_THRESHOLD = 20;
 
   use FieldWidgetBuilderTrait;
   use TaxonomyTrait;
@@ -376,6 +387,12 @@ class ActionConfigForm extends FormBase {
       $return = $form_class->executeAction($action_id, $form_state->getValues());
 
       if ($return) {
+        // Batch started: navigate to the batch page; it reports the result
+        // and redirects back to the media list.
+        if (($return['status'] ?? '') === 'batch' && !empty($return['batch_redirect'])) {
+          $response->addCommand(new RedirectCommand($return['batch_redirect']));
+          return $response;
+        }
         foreach ($return['response'] as $command) {
           $response->addCommand($command);
         }
@@ -843,8 +860,7 @@ class ActionConfigForm extends FormBase {
       $grouped_media_fields = $this->resolveAutocreateTerms($grouped_media_fields);
     }
 
-    // 5️⃣ Instanciation propre du plugin AVEC config
-    $action = $action_manager->createInstance($action_id, [
+    $action_config = [
       'album_grp' => $values['album_grp'] ?? NULL,
       'album_id' => $album_id ?? NULL,
       'directory_tid' => $values['step_2_wrapper']['step_2']['directory_tid'] ?? NULL,
@@ -855,7 +871,18 @@ class ActionConfigForm extends FormBase {
       'prefered_storage_location' => $album_fields['storage_location'],
       'prefered_thumbnail_storage' => $album_fields['thumbnail_storage'],
       'prefered_media_directory' => $album_fields['prefered_directory'],
-    ]);
+    ];
+
+    // Large selections go through the Batch API: a single AJAX request for
+    // a few hundred media hits the gateway timeout (504), leaving the modal
+    // without any message. The batch reports its outcome and redirects back
+    // to the media list.
+    if (count($entities) > self::MOVE_BATCH_THRESHOLD) {
+      return $this->startMoveToAlbumBatch($entities, $action_config, $data);
+    }
+
+    // 5️⃣ Instanciation propre du plugin AVEC config
+    $action = $action_manager->createInstance($action_id, $action_config);
 
     // 5️⃣ Exécution
     $result = $action->executeMultiple([
@@ -867,6 +894,76 @@ class ActionConfigForm extends FormBase {
     ]);
 
     return $result;
+  }
+
+  /**
+   * Starts a "move to album" through the Batch API.
+   *
+   * @param \Drupal\media\MediaInterface[] $entities
+   *   Media to move.
+   * @param array $action_config
+   *   Configuration of the MoveMediaToAlbumAction plugin.
+   * @param array $data
+   *   Prepared selection data (selected_items carry each media source nid).
+   *
+   * @return array
+   *   Response fragment understood by submitFormAjax(): a batch redirect.
+   */
+  protected function startMoveToAlbumBatch(array $entities, array $action_config, array $data): array {
+    $media_ids = [];
+    foreach ($entities as $entity) {
+      $media_ids[] = (int) $entity->id();
+    }
+
+    $source_map = [];
+    foreach ((array) ($data['selected_items'] ?? []) as $item) {
+      if (is_array($item) && !empty($item['media_id']) && !empty($item['nid'])) {
+        $source_map[(int) $item['media_id']] = (int) $item['nid'];
+      }
+    }
+
+    $batch = (new BatchBuilder())
+      ->setTitle($this->t('Moving media to album'))
+      ->setInitMessage($this->t('Starting…'))
+      ->setProgressMessage($this->t('Processed @current out of @total media.'))
+      ->setErrorMessage($this->t('An error occurred while moving media.'));
+    $batch->addOperation([MoveToAlbumBatch::class, 'process'], [$media_ids, $action_config, $source_map]);
+    $batch->setFinishCallback([MoveToAlbumBatch::class, 'finished']);
+
+    batch_set($batch->toArray());
+    $redirect = batch_process($this->getBatchRedirectUrl());
+
+    return [
+      'status' => 'batch',
+      'response' => [
+        new MessageCommand(
+          $this->t('Moving @count media to the album…', ['@count' => count($media_ids)]),
+          NULL,
+          ['type' => 'status']
+        ),
+      ],
+      'batch_redirect' => $redirect ? $redirect->getTargetUrl() : NULL,
+    ];
+  }
+
+  /**
+   * Returns the page to come back to once the batch is finished.
+   *
+   * The media list that opened the modal (same-host referer), or the manage
+   * page as a fallback.
+   */
+  protected function getBatchRedirectUrl(): string {
+    $request = \Drupal::request();
+    $referer = (string) $request->headers->get('referer');
+    if ($referer !== '') {
+      $parts = parse_url($referer);
+      if (!empty($parts['host']) && $parts['host'] === $request->getHost()) {
+        $path = $parts['path'] ?? '/';
+        $query = isset($parts['query']) ? '?' . $parts['query'] : '';
+        return $path . $query;
+      }
+    }
+    return '/admin/config/media/media-drop/manage';
   }
 
   /**

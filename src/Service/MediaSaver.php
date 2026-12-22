@@ -1051,7 +1051,7 @@ class MediaSaver {
     if (!is_file($local_video_path)) {
       return NULL;
     }
-    if (!class_exists('Drupal\media_album_s3\Plugin\MediaThumbnail\AlbumVideoThumbnail') && !class_exists('\FFMpeg\FFMpeg')) {
+    if (!class_exists('Drupal\media_album_av\Plugin\MediaThumbnail\AlbumVideoThumbnail') && !class_exists('\FFMpeg\FFMpeg')) {
       return NULL;
     }
     try {
@@ -1137,8 +1137,8 @@ class MediaSaver {
         }
         catch (\Throwable) {
         }
-        $dest_uri = $source_uri && \Drupal::hasService('media_album_s3.thumbnail_storage')
-          ? \Drupal::service('media_album_s3.thumbnail_storage')->getVideoThumbnailUri($source_uri)
+        $dest_uri = $source_uri
+          ? \Drupal::service('media_album_av_common.derivative_placement')->getVideoThumbnailUri($source_uri)
           : 'private://albumav_thumbnails/video/' . $mid . '-' . substr(hash('sha256', $local_video_path), 0, 8) . '.png';
         $dir = $this->fileSystem->dirname($dest_uri);
         // prepareDirectory() du wrapper s3fs exige un passage par référence

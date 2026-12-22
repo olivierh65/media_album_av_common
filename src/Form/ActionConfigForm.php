@@ -48,7 +48,7 @@ class ActionConfigForm extends FormBase {
    * Below it the action stays synchronous (instant in-place feedback); above
    * it, one AJAX request would hit the gateway timeout.
    */
-  private const MOVE_BATCH_THRESHOLD = 20;
+  private const MOVE_BATCH_THRESHOLD = 50;
 
   use FieldWidgetBuilderTrait;
   use TaxonomyTrait;

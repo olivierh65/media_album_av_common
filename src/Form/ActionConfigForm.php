@@ -808,17 +808,22 @@ class ActionConfigForm extends FormBase {
       return $response;
     }
 
-    $entities = [];
-
+    // Load every selected media in one query (order preserved, duplicates
+    // dropped) instead of one entity load per item.
+    $media_ids = [];
     foreach ($data['selected_items'] as $item) {
       if (!empty($item['media_id'])) {
-        $media = $this->entityTypeManager
-          ->getStorage('media')
-          ->load($item['media_id']);
-
-        if ($media) {
-          $entities[] = $media;
-        }
+        $mid = (int) $item['media_id'];
+        $media_ids[$mid] = $mid;
+      }
+    }
+    $loaded_media = $media_ids
+      ? $this->entityTypeManager->getStorage('media')->loadMultiple($media_ids)
+      : [];
+    $entities = [];
+    foreach ($media_ids as $mid) {
+      if (isset($loaded_media[$mid])) {
+        $entities[] = $loaded_media[$mid];
       }
     }
 

@@ -69,6 +69,16 @@ abstract class BaseAlbumAction extends ConfigurableActionBase implements Contain
    */
   protected $usedDirectoriesCache = [];
 
+  /**
+   * Album media reference field configs, cached per album bundle.
+   *
+   * The field configs of a bundle do not change during a request: caching
+   * them avoids one entity query + loadMultiple per processed media.
+   *
+   * @var array<string, \Drupal\Core\Field\FieldConfigInterface[]>
+   */
+  protected array $albumMediaFieldConfigs = [];
+
 
   /**
    * Is media must be moved to another directory.
@@ -1458,27 +1468,32 @@ abstract class BaseAlbumAction extends ConfigurableActionBase implements Contain
   protected function addMediaToAlbumField($entity): bool {
     $media_field_found = FALSE;
 
-    try {
-      $query = $this->entityTypeManager->getStorage('field_config')
-        ->getQuery()
-        ->condition('entity_type', 'node')
-        ->condition('bundle', $this->albumNode->bundle());
+    $bundle = $this->albumNode->bundle();
+    if (!isset($this->albumMediaFieldConfigs[$bundle])) {
+      try {
+        $query = $this->entityTypeManager->getStorage('field_config')
+          ->getQuery()
+          ->condition('entity_type', 'node')
+          ->condition('bundle', $bundle);
 
-      $field_ids = $query->execute();
-      $field_configs = [];
+        $field_ids = $query->execute();
+        $this->albumMediaFieldConfigs[$bundle] = [];
 
-      if (!empty($field_ids)) {
-        $field_configs = $this->entityTypeManager->getStorage('field_config')
-          ->loadMultiple($field_ids);
+        if (!empty($field_ids)) {
+          $this->albumMediaFieldConfigs[$bundle] = array_values(
+            $this->entityTypeManager->getStorage('field_config')->loadMultiple($field_ids)
+          );
+        }
+      }
+      catch (\Exception $e) {
+        \Drupal::logger('media_drop')
+          ->warning('Error loading field configs in execute: @message', [
+            '@message' => $e->getMessage(),
+          ]);
+        $this->albumMediaFieldConfigs[$bundle] = [];
       }
     }
-    catch (\Exception $e) {
-      \Drupal::logger('media_drop')
-        ->warning('Error loading field configs in execute: @message', [
-          '@message' => $e->getMessage(),
-        ]);
-      $field_configs = [];
-    }
+    $field_configs = $this->albumMediaFieldConfigs[$bundle];
 
     foreach ($field_configs as $field_config) {
       $field_type = $field_config->get('field_type');

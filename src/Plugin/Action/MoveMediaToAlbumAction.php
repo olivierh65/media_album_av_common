@@ -33,6 +33,53 @@ class MoveMediaToAlbumAction extends BaseAlbumAction {
   protected array $sourceAlbumByMedia = [];
 
   /**
+   * TRUE while executeMultiple() drives a whole selection.
+   *
+   * In bulk mode the target album is loaded once, its media index is kept in
+   * memory and it is saved once at the end - instead of reloading, scanning
+   * and saving it for every media (O(n) instead of O(n^2)).
+   */
+  protected bool $bulkMode = FALSE;
+
+  /**
+   * Media already linked to the target album, keyed by media ID.
+   *
+   * @var array<int, bool>
+   */
+  protected array $albumMediaIndex = [];
+
+  /**
+   * Whether the in-memory target album has references to save.
+   */
+  protected bool $albumChanged = FALSE;
+
+  /**
+   * Source links to remove after the loop, grouped by source album ID.
+   *
+   * @var array<int, array<int, int>>
+   */
+  protected array $pendingSourceRemovals = [];
+
+  /**
+   * Source links whose source album is unknown, keyed by media ID.
+   *
+   * @var array<int, int>
+   */
+  protected array $pendingUnknownRemovals = [];
+
+  /**
+   * Storage scheme of the target album, resolved once per album.
+   *
+   * @var string|null
+   */
+  protected ?string $albumTargetScheme = NULL;
+
+  /**
+   * Whether the target album storage policy was already resolved.
+   */
+  protected bool $albumPolicyResolved = FALSE;
+
+  /**
    * {@inheritdoc}
    */
   public function __construct(array $configuration, $plugin_id, $plugin_definition, EntityTypeManagerInterface $entity_type_manager, DirectoryService $taxonomy_service) {
@@ -42,7 +89,7 @@ class MoveMediaToAlbumAction extends BaseAlbumAction {
   }
 
   /**
-   *
+   * {@inheritdoc}
    */
   public function executeMultiple(array $data) {
     // Remember each media's source album (prepared items carry nid) so
@@ -61,34 +108,62 @@ class MoveMediaToAlbumAction extends BaseAlbumAction {
     $no_album = 0;
     $moved_ids = [];
 
-    foreach ($data['entities'] as $entity) {
-      // Reload the album before each media so the in-memory field values
-      // include the references added by previous iterations. Otherwise
-      // each save() overwrites them and only the last media stays linked.
-      $this->albumNode = NULL;
-      switch ($this->execute($data['album_id'], $entity)) {
-        case 'skipped':
-          $skipped++;
-          break;
-
-        case 'done':
-          $moved_ids[] = $entity->id();
-          $done++;
-          break;
-
-        case 'no_entity':
-          $no_entity++;
-          break;
-
-        case 'no_media':
-          $no_media++;
-          break;
-
-        case 'no_album':
-          $no_album++;
-          break;
+    // Load the target album once. execute() keeps it in memory and it is
+    // saved once after the loop, so each media no longer pays a reload, a
+    // full media scan and a node save.
+    $this->albumNode = $this->entityTypeManager->getStorage('node')->load($data['album_id']);
+    $this->albumPolicyResolved = FALSE;
+    $this->albumTargetScheme = NULL;
+    $this->albumMediaIndex = [];
+    if ($this->albumNode) {
+      foreach (array_keys($this->getMediaIdsInAlbum($this->albumNode)) as $existing_mid) {
+        $this->albumMediaIndex[(int) $existing_mid] = TRUE;
       }
     }
+    $this->bulkMode = TRUE;
+    $this->albumChanged = FALSE;
+    $this->pendingSourceRemovals = [];
+    $this->pendingUnknownRemovals = [];
+
+    try {
+      foreach ($data['entities'] as $entity) {
+        switch ($this->execute($data['album_id'], $entity)) {
+          case 'skipped':
+            $skipped++;
+            break;
+
+          case 'done':
+            $moved_ids[] = $entity->id();
+            $done++;
+            break;
+
+          case 'no_entity':
+            $no_entity++;
+            break;
+
+          case 'no_media':
+            $no_media++;
+            break;
+
+          case 'no_album':
+            $no_album++;
+            break;
+        }
+      }
+    }
+    finally {
+      if ($this->albumNode) {
+        if ($this->albumChanged) {
+          $this->albumNode->save();
+        }
+        $this->flushSourceRemovals((int) $this->albumNode->id());
+      }
+      $this->bulkMode = FALSE;
+      $this->albumChanged = FALSE;
+      $this->pendingSourceRemovals = [];
+      $this->pendingUnknownRemovals = [];
+    }
+
     $response[] = new MessageCommand(
     $this->t('Action completed: @done moved, @skipped skipped, @no_entity with no entity, @no_media with non-media entity, @no_album with no album.', [
       '@done' => $done,
@@ -139,6 +214,8 @@ class MoveMediaToAlbumAction extends BaseAlbumAction {
       $this->albumNode = $this->entityTypeManager
         ->getStorage('node')
         ->load($album_id);
+      $this->albumPolicyResolved = FALSE;
+      $this->albumTargetScheme = NULL;
     }
 
     if (!$this->albumNode) {
@@ -148,9 +225,13 @@ class MoveMediaToAlbumAction extends BaseAlbumAction {
       return 'no_album';
     }
 
-    // Check if media is already in the album - skip if it is.
-    $existing_media = $this->getMediaIdsInAlbum($this->albumNode);
-    $media_id = $entity->id();
+    // Check if media is already in the album - skip if it is. In bulk mode
+    // the index is maintained in memory instead of rescanning every
+    // reference on each iteration.
+    $media_id = (int) $entity->id();
+    $existing_media = $this->bulkMode
+      ? $this->albumMediaIndex
+      : $this->getMediaIdsInAlbum($this->albumNode);
     if (isset($existing_media[$media_id])) {
       \Drupal::logger('media_drop')->info('Skipping media @mid - already in album', [
         '@mid' => $media_id,
@@ -180,19 +261,23 @@ class MoveMediaToAlbumAction extends BaseAlbumAction {
 
       // Move the physical files to the corresponding directory, honouring
       // the album storage policy (field_media_album_av_storage, e.g. S3).
-      $target_scheme = NULL;
-      try {
-        $policy = \Drupal::service('media_album_av_common.album_storage_resolver')
-          ->resolve($this->albumNode);
-        $target_scheme = $policy['scheme'] ?? NULL;
+      // The policy only depends on the target album: resolve it once.
+      if (!$this->albumPolicyResolved) {
+        try {
+          $policy = \Drupal::service('media_album_av_common.album_storage_resolver')
+            ->resolve($this->albumNode);
+          $this->albumTargetScheme = $policy['scheme'] ?? NULL;
+        }
+        catch (\Exception $e) {
+          $this->albumTargetScheme = NULL;
+          \Drupal::logger('media_drop')->warning('Could not resolve album storage policy for album @nid: @message', [
+            '@nid' => $this->albumNode->id(),
+            '@message' => $e->getMessage(),
+          ]);
+        }
+        $this->albumPolicyResolved = TRUE;
       }
-      catch (\Exception $e) {
-        \Drupal::logger('media_drop')->warning('Could not resolve album storage policy for album @nid: @message', [
-          '@nid' => $this->albumNode->id(),
-          '@message' => $e->getMessage(),
-        ]);
-      }
-      $this->taxonomyService->moveMediaFilesToDirectory($entity, $this->configuration['directory_tid'], TRUE, $target_scheme);
+      $this->taxonomyService->moveMediaFilesToDirectory($entity, $this->configuration['directory_tid'], TRUE, $this->albumTargetScheme);
     }
     else {
       \Drupal::logger('media_drop')->notice('execute() - No directory_tid configured (value: @val)', [
@@ -210,13 +295,122 @@ class MoveMediaToAlbumAction extends BaseAlbumAction {
     $entity->save();
 
     if ($media_field_found) {
-      $this->albumNode->save();
-      // Album-to-album move: now that the media is linked to the target
-      // album, remove its link from the source album (Move only; the
-      // Add subclass keeps every existing link).
-      $this->removeMediaFromSourceAlbums($entity, (int) $this->albumNode->id());
+      $this->albumMediaIndex[$media_id] = TRUE;
+      if ($this->bulkMode) {
+        // Album saved once after the loop; source links grouped by album.
+        $this->albumChanged = TRUE;
+        $this->queueSourceRemoval($entity, (int) $this->albumNode->id());
+      }
+      else {
+        $this->albumNode->save();
+        // Album-to-album move: now that the media is linked to the target
+        // album, remove its link from the source album (Move only; the
+        // Add subclass keeps every existing link).
+        $this->removeMediaFromSourceAlbums($entity, (int) $this->albumNode->id());
+      }
     }
     return 'done';
+  }
+
+  /**
+   * Queues removal of a media's link(s) from its source album(s).
+   *
+   * @param \Drupal\media\MediaInterface $media
+   *   The moved media.
+   * @param int $target_album_id
+   *   Destination album node ID.
+   */
+  protected function queueSourceRemoval($media, int $target_album_id): void {
+    if (!$this->move) {
+      return;
+    }
+    $media_id = (int) $media->id();
+    $source_nid = $this->sourceAlbumByMedia[$media_id] ?? NULL;
+
+    if ($source_nid !== NULL) {
+      if ($source_nid !== $target_album_id) {
+        $this->pendingSourceRemovals[$source_nid][$media_id] = $media_id;
+      }
+      return;
+    }
+
+    // Source album unknown: resolve it once for all such media afterwards.
+    $this->pendingUnknownRemovals[$media_id] = $media_id;
+  }
+
+  /**
+   * Applies queued source link removals, one save per source album.
+   *
+   * @param int $target_album_id
+   *   Destination album node ID.
+   *
+   * @return int
+   *   Number of source links removed.
+   */
+  protected function flushSourceRemovals(int $target_album_id): int {
+    $removed = 0;
+    $node_storage = $this->entityTypeManager->getStorage('node');
+
+    foreach ($this->pendingSourceRemovals as $nid => $media_ids) {
+      if ((int) $nid === $target_album_id) {
+        continue;
+      }
+      $source_album = $node_storage->load($nid);
+      if (!$source_album || !$source_album->hasField('field_media_album_av_media')) {
+        continue;
+      }
+      $removed += $this->removeMediaIdsFromAlbum($source_album, $media_ids);
+    }
+
+    if ($this->pendingUnknownRemovals) {
+      $nids = $node_storage->getQuery()
+        ->accessCheck(FALSE)
+        ->condition('field_media_album_av_media.target_id', array_keys($this->pendingUnknownRemovals), 'IN')
+        ->execute();
+      foreach ($node_storage->loadMultiple($nids) as $source_album) {
+        if ((int) $source_album->id() === $target_album_id || !$source_album->hasField('field_media_album_av_media')) {
+          continue;
+        }
+        $removed += $this->removeMediaIdsFromAlbum($source_album, $this->pendingUnknownRemovals);
+      }
+    }
+
+    $this->pendingSourceRemovals = [];
+    $this->pendingUnknownRemovals = [];
+
+    return $removed;
+  }
+
+  /**
+   * Removes a set of media IDs from an album's media reference field.
+   *
+   * @param \Drupal\node\NodeInterface $source_album
+   *   Source album node.
+   * @param array<int, int> $media_ids
+   *   Media IDs to remove, keyed by media ID.
+   *
+   * @return int
+   *   Number of links removed.
+   */
+  protected function removeMediaIdsFromAlbum($source_album, array $media_ids): int {
+    $before = $source_album->get('field_media_album_av_media')->getValue();
+    $kept = array_values(array_filter(
+      $before,
+      static fn($item) => !isset($media_ids[(int) ($item['target_id'] ?? 0)])
+    ));
+    $count = count($before) - count($kept);
+    if ($count === 0) {
+      return 0;
+    }
+
+    $source_album->set('field_media_album_av_media', $kept);
+    $source_album->save();
+    \Drupal::logger('media_drop')->info('Moved media links: removed @count link(s) from source album @nid', [
+      '@count' => $count,
+      '@nid' => $source_album->id(),
+    ]);
+
+    return $count;
   }
 
   /**
@@ -239,42 +433,8 @@ class MoveMediaToAlbumAction extends BaseAlbumAction {
    *   Number of source links removed.
    */
   protected function removeMediaFromSourceAlbums($media, int $target_album_id): int {
-    if (!$this->move) {
-      return 0;
-    }
-    $media_id = (int) $media->id();
-    $source_nid = $this->sourceAlbumByMedia[$media_id] ?? NULL;
-
-    $query = $this->entityTypeManager->getStorage('node')->getQuery()
-      ->accessCheck(FALSE)
-      ->condition('field_media_album_av_media.target_id', $media_id);
-    if ($source_nid !== NULL) {
-      $query->condition('nid', $source_nid);
-    }
-    else {
-      $query->condition('nid', $target_album_id, '!=');
-    }
-    $removed = 0;
-    foreach ($this->entityTypeManager->getStorage('node')->loadMultiple($query->execute()) as $source_album) {
-      if ((int) $source_album->id() === $target_album_id || !$source_album->hasField('field_media_album_av_media')) {
-        continue;
-      }
-      $before = $source_album->get('field_media_album_av_media')->getValue();
-      $kept = array_values(array_filter(
-        $before,
-        static fn($item) => (int) ($item['target_id'] ?? 0) !== $media_id
-      ));
-      if (count($kept) !== count($before)) {
-        $source_album->set('field_media_album_av_media', $kept);
-        $source_album->save();
-        $removed += count($before) - count($kept);
-        \Drupal::logger('media_drop')->info('Moved media @mid: removed link from source album @nid', [
-          '@mid' => $media_id,
-          '@nid' => $source_album->id(),
-        ]);
-      }
-    }
-    return $removed;
+    $this->queueSourceRemoval($media, $target_album_id);
+    return $this->flushSourceRemovals($target_album_id);
   }
 
   /**
@@ -737,4 +897,3 @@ class MoveMediaToAlbumAction extends BaseAlbumAction {
   }
 
 }
-

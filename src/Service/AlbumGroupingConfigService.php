@@ -480,6 +480,11 @@ class AlbumGroupingConfigService {
    *   if not set.
    */
   public function getNodeCaptionFieldConfig(NodeInterface $album_node): string {
+    // Standard field first: the grouping JSON only keeps layout data.
+    if ($album_node->hasField('field_mav_caption_field') && !$album_node->get('field_mav_caption_field')->isEmpty()) {
+      return (string) $album_node->get('field_mav_caption_field')->value;
+    }
+
     $config = \Drupal::config('media_album_av.settings');
     $grouping_field = $config->get('grouping_config_field') ?? 'field_media_album_av_grouping';
 
@@ -512,6 +517,11 @@ class AlbumGroupingConfigService {
    *   '' if not set.
    */
   public function getNodeMediaCaptionFieldConfig(NodeInterface $album_node): string {
+    // Standard field first: the grouping JSON only keeps layout data.
+    if ($album_node->hasField('field_mav_media_caption_field') && !$album_node->get('field_mav_media_caption_field')->isEmpty()) {
+      return (string) $album_node->get('field_mav_media_caption_field')->value;
+    }
+
     $config = \Drupal::config('media_album_av.settings');
     $grouping_field = $config->get('grouping_config_field') ?? 'field_media_album_av_grouping';
 

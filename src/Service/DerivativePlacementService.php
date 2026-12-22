@@ -16,9 +16,9 @@ use Drupal\image\ImageStyleInterface;
  * (`file_system`, `fopen()`, image styles) — the scheme decides the
  * backend, nobody needs to know about S3.
  *
- * This is the av_common counterpart of media_album_s3 ThumbnailStorage
- * (kept there for the S3 module's own generators/proxy); both must
- * compute identical URIs — see the tests mirroring the S3 service.
+ * This is the single placement policy for the whole ecosystem: the S3
+ * stream wrapper only maps albumav:// URIs to objects, it does not decide
+ * where thumbnails or derivatives live.
  */
 class DerivativePlacementService {
 

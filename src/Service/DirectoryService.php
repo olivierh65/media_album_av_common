@@ -533,6 +533,13 @@ class DirectoryService {
       $base_directory = $wrapper->getDirectoryPath();
       $full_directory_path = $base_directory . '/' . $directory_path;
 
+      // Every media of a bulk move targets the same directory: only check
+      // and create it once per request.
+      static $ensured = [];
+      if (isset($ensured[$full_directory_path])) {
+        return TRUE;
+      }
+
       // Create the directory if it doesn't exist.
       if (!file_exists($full_directory_path)) {
         $this->fileSystem->prepareDirectory(
@@ -541,6 +548,7 @@ class DirectoryService {
         );
       }
 
+      $ensured[$full_directory_path] = TRUE;
       return TRUE;
     }
     catch (\Exception $e) {
@@ -719,11 +727,18 @@ class DirectoryService {
       return '';
     }
 
+    // The same term is resolved for every media moved to this directory.
+    static $cache = [];
+    $term_id = (int) $term_id;
+    if (array_key_exists($term_id, $cache)) {
+      return $cache[$term_id];
+    }
+
     try {
       $term = $this->entityTypeManager->getStorage('taxonomy_term')->load($term_id);
 
       if (!$term) {
-        return '';
+        return $cache[$term_id] = '';
       }
 
       // Build the path from the term and its parents.
@@ -744,13 +759,13 @@ class DirectoryService {
         }
       }
 
-      return implode('/', $path_parts);
+      return $cache[$term_id] = implode('/', $path_parts);
     }
     catch (\Exception $e) {
       $this->getLogger()->error('Error building directory path: @message', [
         '@message' => $e->getMessage(),
       ]);
-      return '';
+      return $cache[$term_id] = '';
     }
   }
 
@@ -764,10 +779,17 @@ class DirectoryService {
    *   Array of names of fields containing files.
    */
   protected function getMediaFileFields($media) {
+    // Field configs are per media bundle and do not change during a
+    // request: cache them so a bulk move does not reload them per media.
+    static $cache = [];
+    $bundle = $media->bundle();
+    if (isset($cache[$bundle])) {
+      return $cache[$bundle];
+    }
+
     $file_fields = [];
 
     try {
-      $bundle = $media->bundle();
       $field_configs = $this->entityTypeManager->getStorage('field_config')
         ->loadByProperties([
           'entity_type' => 'media',
@@ -788,7 +810,7 @@ class DirectoryService {
       ]);
     }
 
-    return $file_fields;
+    return $cache[$bundle] = $file_fields;
   }
 
   /**

@@ -91,6 +91,16 @@ class MoveToAlbumBatch {
       $context['sandbox']['progress'] += count($chunk);
     }
 
+    // Shown under the progress bar: the operation-level @current/@total
+    // cannot express media counts, the sandbox can.
+    $context['message'] = new TranslatableMarkup(
+      'Processed @current out of @total media.',
+      [
+        '@current' => $context['sandbox']['progress'],
+        '@total' => $context['sandbox']['max'],
+      ]
+    );
+
     $context['finished'] = $context['sandbox']['max'] > 0
       ? $context['sandbox']['progress'] / $context['sandbox']['max']
       : 1;

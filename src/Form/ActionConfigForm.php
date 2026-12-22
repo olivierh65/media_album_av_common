@@ -922,10 +922,14 @@ class ActionConfigForm extends FormBase {
       }
     }
 
+    // The main progress line counts batch OPERATIONS, and the whole move is
+    // one sandboxed operation: "@current out of @total" would always read
+    // "0 out of 1". Keep it generic and report media counts from
+    // MoveToAlbumBatch::process() through $context['message'] instead.
     $batch = (new BatchBuilder())
       ->setTitle($this->t('Moving media to album'))
       ->setInitMessage($this->t('Starting…'))
-      ->setProgressMessage($this->t('Processed @current out of @total media.'))
+      ->setProgressMessage($this->t('Moving media to album…'))
       ->setErrorMessage($this->t('An error occurred while moving media.'));
     $batch->addOperation([MoveToAlbumBatch::class, 'process'], [$media_ids, $action_config, $source_map]);
     $batch->setFinishCallback([MoveToAlbumBatch::class, 'finished']);

@@ -12,6 +12,8 @@ use Drupal\file\FileInterface;
 use Drupal\media\MediaInterface;
 use Drupal\media_album_av_common\Service\MediaSaver;
 use Drupal\media_album_av_common\Service\MediaProcessingService;
+use Drupal\views\Plugin\views\query\QueryPluginBase;
+use Drupal\views\ViewExecutable;
 
 /**
  * Implements hook_module_implements_alter().
@@ -43,6 +45,36 @@ function media_album_av_common_module_implements_alter(array &$implementations, 
     $new[$module] = $group;
   }
   $implementations = $new;
+}
+
+/**
+ * Implements hook_views_query_alter().
+ *
+ * The album→media relationship joins media_field_data, while Views loads the
+ * related entity from the base media table. If a dangling media_field_data
+ * row exists (or another data corruption leaves the base row missing), Views
+ * stores NULL in _relationship_entities and Sql::getCacheTags() crashes on
+ * the whole album view. Require the base media row so such rows are ignored.
+ */
+function media_album_av_common_views_query_alter(ViewExecutable $view, QueryPluginBase $query): void {
+  if (!$query instanceof \Drupal\views\Plugin\views\query\Sql) {
+    return;
+  }
+  $view_ids = [
+    'media_album_av_editor',
+    'media_album_av',
+    'media_album_glightbox',
+  ];
+  if (!in_array($view->id(), $view_ids, TRUE)) {
+    return;
+  }
+  foreach ($query->relationships as $alias => $relationship) {
+    if (($relationship['table'] ?? '') !== 'media_field_data' || !str_contains($alias, 'field_media_album_av_media')) {
+      continue;
+    }
+    $media_ids = $query->getConnection()->select('media', 'm')->fields('m', ['mid']);
+    $query->addWhere(0, $alias . '.mid', $media_ids, 'IN');
+  }
 }
 
 /**

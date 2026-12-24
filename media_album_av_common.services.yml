@@ -141,6 +141,25 @@ services:
     class: Drupal\media_album_av_common\Service\AlbumMediaAccessService
     public: true
 
+  # Route access callback for album gallery pages (shared by all gallery
+  # styles so a new style can reuse it without depending on another style
+  # module).
+  media_album_av_common.album_gallery_access:
+    class: Drupal\media_album_av_common\Access\AlbumGalleryAccess
+    arguments:
+      - '@entity_type.manager'
+      - '@database'
+
+  # File/derivative delivery access for album medias (albumav:// and
+  # private:// thumbnails/originals). Shared by media_album_av controllers
+  # and file download hooks.
+  media_album_av_common.album_file_access:
+    class: Drupal\media_album_av_common\Access\AlbumMediaAccess
+    arguments:
+      - '@entity_type.manager'
+      - '@entity_field.manager'
+      - '@media_album_av_common.derivative_placement'
+
   # Pure placement policy for derivatives/generated thumbnails (local
   # private:// vs albumav:// S3), without any S3 dependency. Consumers
   # compute a URI here, then read/write it through the standard stream

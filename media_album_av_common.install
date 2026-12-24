@@ -355,3 +355,32 @@ function media_album_av_common_update_10005(): string {
     '@skipped' => $skipped,
   ]);
 }
+
+/**
+ * Makes the album editor view media relationship required.
+ *
+ * A required relationship uses an INNER JOIN, so rows whose album->media
+ * reference points to a missing/deleted media are excluded. Without it the
+ * Views relationship yields a NULL entity in _relationship_entities and
+ * Views' cache tag collection calls getCacheTags() on NULL.
+ */
+function media_album_av_common_update_10006(): string {
+  $config = \Drupal::configFactory()->getEditable('views.view.media_album_av_editor');
+  if ($config->isNew()) {
+    return t('View media_album_av_editor not found; nothing to do.');
+  }
+  $data = $config->getRawData();
+  $changed = FALSE;
+  foreach ($data['display'] ?? [] as $display_id => $display) {
+    $relationship = $display['display_options']['relationships']['field_media_album_av_media'] ?? NULL;
+    if ($relationship !== NULL && empty($relationship['required'])) {
+      $data['display'][$display_id]['display_options']['relationships']['field_media_album_av_media']['required'] = TRUE;
+      $changed = TRUE;
+    }
+  }
+  if (!$changed) {
+    return t('The media relationship in media_album_av_editor is already required.');
+  }
+  $config->setData($data)->save();
+  return t('Made the media relationship required in the media_album_av_editor view.');
+}

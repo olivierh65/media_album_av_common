@@ -10,12 +10,12 @@ use Drupal\media_album_av_common\Service\DirectoryService;
 use Drupal\user\Entity\Role;
 
 /**
- * Sets per-album access rights (roles / gallery visibility) on selected media.
+ * Sets per-album access rights (roles / gallery / public visibility) on selected media.
  *
  * Unlike the global field_media_album_av_in_gallery flag, rights are stored
  * on the album->media link (field_media_album_av_media item columns
- * allowed_roles and in_album_gallery), so the same media can be public in
- * one album and restricted in another.
+ * allowed_roles, in_album_gallery and visu_public), so the same media can be
+ * public in one album and restricted in another.
  *
  * @Action(
  *   id = "media_album_av_set_access",
@@ -44,6 +44,7 @@ class SetAlbumAccessAction extends BaseAlbumAction {
       'album_id' => NULL,
       'allowed_roles' => [],
       'in_album_gallery' => NULL,
+      'visu_public' => NULL,
       'mode' => 'replace',
     ] + parent::defaultConfiguration();
   }
@@ -109,13 +110,15 @@ class SetAlbumAccessAction extends BaseAlbumAction {
     // an accidental OK cannot wipe differing roles via "replace".
     $mixed_roles = FALSE;
     $mixed_gallery = FALSE;
+    $mixed_public = FALSE;
     if ($album_id && !empty($this->mediaEntities)
-      && (empty($this->configuration['allowed_roles']) || ($this->configuration['in_album_gallery'] ?? NULL) === NULL)) {
+      && (empty($this->configuration['allowed_roles']) || ($this->configuration['in_album_gallery'] ?? NULL) === NULL || ($this->configuration['visu_public'] ?? NULL) === NULL)) {
       $preload_album = $this->entityTypeManager->getStorage('node')->load((int) $album_id);
       if ($preload_album && $preload_album->hasField('field_media_album_av_media')) {
         $selected_mids = array_map('intval', array_keys($this->mediaEntities));
         $role_sets = [];
         $gallery_values = [];
+        $public_values = [];
         foreach ($preload_album->get('field_media_album_av_media') as $link_item) {
           if (!in_array((int) ($link_item->target_id ?? 0), $selected_mids, TRUE)) {
             continue;
@@ -126,6 +129,10 @@ class SetAlbumAccessAction extends BaseAlbumAction {
           if (method_exists($link_item, 'isInAlbumGallery')) {
             $gallery_values[$link_item->isInAlbumGallery() ? '1' : '0'] = TRUE;
           }
+          $is_public = method_exists($link_item, 'isVisuPublic')
+            ? $link_item->isVisuPublic()
+            : !empty($link_item->visu_public);
+          $public_values[$is_public ? '1' : '0'] = TRUE;
         }
         if (count($role_sets) === 1 && empty($this->configuration['allowed_roles'])) {
           $this->configuration['allowed_roles'] = reset($role_sets);
@@ -135,16 +142,23 @@ class SetAlbumAccessAction extends BaseAlbumAction {
           $this->configuration['in_album_gallery'] = (int) array_key_first($gallery_values);
         }
         $mixed_gallery = count($gallery_values) > 1;
+        if (count($public_values) === 1 && ($this->configuration['visu_public'] ?? NULL) === NULL) {
+          $this->configuration['visu_public'] = (int) array_key_first($public_values);
+        }
+        $mixed_public = count($public_values) > 1;
       }
     }
 
-    if ($mixed_roles || $mixed_gallery) {
+    if ($mixed_roles || $mixed_gallery || $mixed_public) {
       $warning = '<div class="messages messages--warning">';
       if ($mixed_roles) {
         $warning .= $this->t('The selected media do not all have the same access roles in this album. <strong>Replace</strong> will set the same roles on every selected medium; <strong>Add</strong> and <strong>Remove</strong> preserve each medium\'s existing roles. The mode defaults to "Add" for safety.') . ' ';
       }
       if ($mixed_gallery) {
-        $warning .= $this->t('Gallery visibility also differs between the selected media; it stays unchanged unless you pick an option below.');
+        $warning .= $this->t('Gallery visibility also differs between the selected media; it stays unchanged unless you pick an option below.') . ' ';
+      }
+      if ($mixed_public) {
+        $warning .= $this->t('Public visibility also differs between the selected media; it stays unchanged unless you pick an option below.');
       }
       $warning .= '</div>';
       $form['mixed_rights_warning'] = ['#markup' => $warning];
@@ -193,6 +207,18 @@ class SetAlbumAccessAction extends BaseAlbumAction {
       '#default_value' => isset($this->configuration['in_album_gallery']) ? (string) $this->configuration['in_album_gallery'] : '',
     ];
 
+    $form['visu_public'] = [
+      '#type' => 'select',
+      '#title' => $this->t('Public visibility'),
+      '#description' => $this->t('Publicly visible exposes the media to anonymous users in this album (album access is still required). Standard rules keep the allowed roles/users and Drupal media access.'),
+      '#options' => [
+        '' => $this->t('- Keep unchanged -'),
+        '1' => $this->t('Publicly visible'),
+        '0' => $this->t('Standard rules (roles/users + Drupal access)'),
+      ],
+      '#default_value' => isset($this->configuration['visu_public']) ? (string) $this->configuration['visu_public'] : '',
+    ];
+
     return $form;
   }
 
@@ -213,6 +239,8 @@ class SetAlbumAccessAction extends BaseAlbumAction {
     $this->configuration['mode'] = $form_state->getValue('mode') ?? 'replace';
     $gallery = $form_state->getValue('in_album_gallery');
     $this->configuration['in_album_gallery'] = ($gallery === '' || $gallery === NULL) ? NULL : (int) $gallery;
+    $visu_public = $form_state->getValue('visu_public');
+    $this->configuration['visu_public'] = ($visu_public === '' || $visu_public === NULL) ? NULL : (int) $visu_public;
   }
 
   /**
@@ -301,7 +329,11 @@ class SetAlbumAccessAction extends BaseAlbumAction {
     if ($gallery === '') {
       $gallery = NULL;
     }
-    $updated = $this->applyAccessToAlbumItems($album, $mids, $mode, $new_roles, $gallery);
+    $visu_public = $this->configuration['visu_public'] ?? NULL;
+    if ($visu_public === '') {
+      $visu_public = NULL;
+    }
+    $updated = $this->applyAccessToAlbumItems($album, $mids, $mode, $new_roles, $gallery, $visu_public);
 
     if (!empty($updated)) {
       $album->save();
@@ -396,8 +428,12 @@ class SetAlbumAccessAction extends BaseAlbumAction {
     if ($gallery === '') {
       $gallery = NULL;
     }
+    $visu_public = $this->configuration['visu_public'] ?? NULL;
+    if ($visu_public === '') {
+      $visu_public = NULL;
+    }
 
-    $updated = $this->applyAccessToAlbumItems($album, $mids, $mode, $new_roles, $gallery);
+    $updated = $this->applyAccessToAlbumItems($album, $mids, $mode, $new_roles, $gallery, $visu_public);
     if (!empty($updated)) {
       $album->save();
     }
@@ -419,11 +455,13 @@ class SetAlbumAccessAction extends BaseAlbumAction {
    *   Roles to apply.
    * @param mixed $gallery
    *   In-album gallery flag, or NULL to leave unchanged.
+   * @param mixed $visu_public
+   *   Public visibility flag, or NULL to leave unchanged.
    *
    * @return int[]
    *   IDs of the updated media items.
    */
-  protected function applyAccessToAlbumItems($album, array $mids, $mode, $new_roles, $gallery): array {
+  protected function applyAccessToAlbumItems($album, array $mids, $mode, $new_roles, $gallery, $visu_public = NULL): array {
     $updated = [];
     foreach ($album->get('field_media_album_av_media') as $item) {
       $mid = (int) ($item->target_id ?? 0);
@@ -452,6 +490,14 @@ class SetAlbumAccessAction extends BaseAlbumAction {
         }
         else {
           $item->set('in_album_gallery', (int) $gallery);
+        }
+      }
+      if ($visu_public !== NULL) {
+        if (method_exists($item, 'setVisuPublic')) {
+          $item->setVisuPublic((bool) $visu_public);
+        }
+        else {
+          $item->set('visu_public', (bool) $visu_public ? 1 : NULL);
         }
       }
       $updated[] = $mid;

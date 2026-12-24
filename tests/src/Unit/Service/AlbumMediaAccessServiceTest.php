@@ -42,6 +42,17 @@ class AlbumMediaAccessServiceTest extends UnitTestCase {
     // User restriction.
     $this->assertTrue(AlbumMediaAccessService::matchesLinkRestrictions([], [42], TRUE, $member));
     $this->assertFalse(AlbumMediaAccessService::matchesLinkRestrictions([], [7], TRUE, $member));
+    // visu_public bypasses role/user restrictions, but not gallery hiding.
+    $this->assertTrue(AlbumMediaAccessService::matchesLinkRestrictions(['admin'], [7], TRUE, $member, TRUE, TRUE));
+    $this->assertFalse(AlbumMediaAccessService::matchesLinkRestrictions(['admin'], [7], FALSE, $member, TRUE, TRUE));
+    $this->assertTrue(AlbumMediaAccessService::matchesLinkRestrictions(['admin'], [7], TRUE, $member, FALSE, TRUE));
+    // Anonymous public-selection mode: only visu_public links pass, and the
+    // gallery flag still hides them when respected.
+    $this->assertTrue(AlbumMediaAccessService::matchesLinkRestrictions([], [], TRUE, $member, TRUE, TRUE, TRUE));
+    $this->assertFalse(AlbumMediaAccessService::matchesLinkRestrictions([], [], TRUE, $member, TRUE, FALSE, TRUE));
+    $this->assertFalse(AlbumMediaAccessService::matchesLinkRestrictions([], [42], TRUE, $member, TRUE, FALSE, TRUE));
+    $this->assertFalse(AlbumMediaAccessService::matchesLinkRestrictions([], [], FALSE, $member, TRUE, TRUE, TRUE));
+    $this->assertTrue(AlbumMediaAccessService::matchesLinkRestrictions([], [], FALSE, $member, FALSE, TRUE, TRUE));
     // Bypass permission wins over everything.
     $bypass = $this->createAccount([], 1, TRUE);
     $this->assertTrue(AlbumMediaAccessService::matchesLinkRestrictions(['admin'], [7], FALSE, $bypass));

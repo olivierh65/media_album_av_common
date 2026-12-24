@@ -27,7 +27,18 @@ use Drupal\node\NodeInterface;
  *    is not itself a visibility condition for its medias.
  * 3. Per-album link restrictions on the album->media item
  *    (allowed_roles / allowed_users, and optionally the in-gallery
- *    flag) → when set and not matched by the user, denied.
+ *    flag) → when set and not matched by the user, denied. When
+ *    visu_public is TRUE, the link grants public visibility in this
+ *    album: roles/users restrictions and the media view check below
+ *    are bypassed (album node access from step 2 is still enforced,
+ *    and in_gallery = 0 still hides the media from the gallery).
+ *    Anonymous public-selection rule: when the album has at least one
+ *    visu_public = TRUE link, anonymous accounts only see the media
+ *    linked with visu_public = TRUE. Other links stay hidden from the
+ *    anonymous album listing/delivery even when the album node itself
+ *    is viewable (which would otherwise let the album-view rescue rule
+ *    below expose every media). The gallery flag still applies, and an
+ *    authenticated account keeps the normal per-link rules.
  * 4. Media access (standard Drupal API): media viewable, or the
  *    (already checked) album viewable — the same rescue rule as file
  *    delivery, covering members who may see the album but lack a
@@ -76,12 +87,22 @@ class AlbumMediaAccessService {
     // album through the dedicated field). No link item in this album =
     // no per-link restriction from this album.
     if ($album->hasField('field_media_album_av_media')) {
+      $has_public_link = FALSE;
+      $matched_link = NULL;
       foreach ($album->get('field_media_album_av_media') as $item) {
-        if ((int) ($item->target_id ?? 0) !== (int) $media->id()) {
+        $visu_public = FALSE;
+        if (method_exists($item, 'isVisuPublic')) {
+          $visu_public = $item->isVisuPublic();
+        }
+        elseif (isset($item->visu_public)) {
+          $visu_public = (bool) $item->visu_public;
+        }
+        if ($visu_public) {
+          $has_public_link = TRUE;
+        }
+        if ($matched_link !== NULL || (int) ($item->target_id ?? 0) !== (int) $media->id()) {
           continue;
         }
-        $roles = method_exists($item, 'getAllowedRoles') ? array_map('strval', (array) $item->getAllowedRoles()) : [];
-        $users = method_exists($item, 'getAllowedUsers') ? array_map('intval', (array) $item->getAllowedUsers()) : [];
         $in_gallery = NULL;
         if (method_exists($item, 'isInAlbumGallery')) {
           $in_gallery = $item->isInAlbumGallery();
@@ -89,10 +110,37 @@ class AlbumMediaAccessService {
         elseif (isset($item->in_album_gallery)) {
           $in_gallery = (bool) $item->in_album_gallery;
         }
-        if (!self::matchesLinkRestrictions($roles, $users, $in_gallery, $account, $respect_gallery_flag)) {
+        $matched_link = [
+          'roles' => method_exists($item, 'getAllowedRoles') ? array_map('strval', (array) $item->getAllowedRoles()) : [],
+          'users' => method_exists($item, 'getAllowedUsers') ? array_map('intval', (array) $item->getAllowedUsers()) : [],
+          'in_gallery' => $in_gallery,
+          'visu_public' => $visu_public,
+        ];
+      }
+
+      if ($matched_link !== NULL) {
+        $anonymous_public_only = $account->isAnonymous() && $has_public_link;
+        if (!self::matchesLinkRestrictions(
+          $matched_link['roles'],
+          $matched_link['users'],
+          $matched_link['in_gallery'],
+          $account,
+          $respect_gallery_flag,
+          $matched_link['visu_public'],
+          $anonymous_public_only
+        )) {
           return FALSE;
         }
-        break;
+        if ($matched_link['visu_public']) {
+          // Public media in this album: bypass media-level Drupal access
+          // and role restrictions. Album node access was checked above.
+          return TRUE;
+        }
+      }
+      elseif ($account->isAnonymous() && $has_public_link) {
+        // The album exposes a public selection and this media is not one
+        // of its links: never expose it anonymously through this album.
+        return FALSE;
       }
     }
 
@@ -144,16 +192,28 @@ class AlbumMediaAccessService {
    *   Account to check.
    * @param bool $respect_gallery_flag
    *   Whether in_gallery = FALSE excludes the media.
+   * @param bool $visu_public
+   *   Whether the album->media link is marked publicly visible. TRUE
+   *   bypasses role/user restrictions (gallery flag still applies).
+   * @param bool $public_only
+   *   TRUE for the anonymous public-selection mode (the album has at
+   *   least one public link): only a link with visu_public TRUE passes.
    *
    * @return bool
    *   TRUE when the link restrictions let this account through.
    */
-  public static function matchesLinkRestrictions(array $roles, array $users, ?bool $in_gallery, AccountInterface $account, bool $respect_gallery_flag = TRUE): bool {
+  public static function matchesLinkRestrictions(array $roles, array $users, ?bool $in_gallery, AccountInterface $account, bool $respect_gallery_flag = TRUE, bool $visu_public = FALSE, bool $public_only = FALSE): bool {
     if ($account->hasPermission('bypass albumav secure access')) {
       return TRUE;
     }
     if ($respect_gallery_flag && $in_gallery === FALSE) {
       return FALSE;
+    }
+    if ($public_only) {
+      return $visu_public;
+    }
+    if ($visu_public) {
+      return TRUE;
     }
     if ($roles === [] && $users === []) {
       return TRUE;

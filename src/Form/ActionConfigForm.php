@@ -685,12 +685,20 @@ class ActionConfigForm extends FormBase {
     else {
       $gallery = (int) $gallery;
     }
+    $visu_public = $values['visu_public'] ?? NULL;
+    if ($visu_public === '' || $visu_public === NULL) {
+      $visu_public = NULL;
+    }
+    else {
+      $visu_public = (int) $visu_public;
+    }
 
     $action = $action_manager->createInstance($action_id, [
       'album_id' => $album_id ?: NULL,
       'mode' => $mode,
       'allowed_roles' => $allowed_roles,
       'in_album_gallery' => $gallery,
+      'visu_public' => $visu_public,
     ]);
 
     return $action->executeMultiple([

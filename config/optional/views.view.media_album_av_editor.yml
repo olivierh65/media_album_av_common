@@ -1025,7 +1025,7 @@ display:
           group_type: group
           admin_label: 'field_media_album_av_media : Media'
           plugin_id: standard
-          required: false
+          required: true
       header: {  }
       footer: {  }
       display_extenders: {  }

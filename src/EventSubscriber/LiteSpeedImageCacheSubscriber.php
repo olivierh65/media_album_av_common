@@ -2,6 +2,7 @@
 
 namespace Drupal\media_album_av_common\EventSubscriber;
 
+use Drupal\Core\Config\ConfigFactoryInterface;
 use Symfony\Component\EventDispatcher\EventSubscriberInterface;
 use Symfony\Component\HttpKernel\Event\ResponseEvent;
 use Symfony\Component\HttpKernel\KernelEvents;
@@ -13,6 +14,13 @@ use Symfony\Component\HttpKernel\KernelEvents;
  * private file downloads): doing it on the response covers all of them.
  */
 class LiteSpeedImageCacheSubscriber implements EventSubscriberInterface {
+
+  /**
+   * Constructs a LiteSpeedImageCacheSubscriber object.
+   */
+  public function __construct(
+    protected ConfigFactoryInterface $configFactory,
+  ) {}
 
   /**
    * {@inheritdoc}
@@ -29,6 +37,11 @@ class LiteSpeedImageCacheSubscriber implements EventSubscriberInterface {
    *   The response event.
    */
   public function onResponse(ResponseEvent $event): void {
+    $enabled = $this->configFactory->get('media_album_av.settings')->get('lscache_enabled') ?? TRUE;
+    if (!$enabled) {
+      return;
+    }
+
     $response = $event->getResponse();
     $content_type = (string) $response->headers->get('Content-Type', '');
     if (!str_starts_with($content_type, 'image/')) {

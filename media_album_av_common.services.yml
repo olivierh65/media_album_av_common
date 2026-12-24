@@ -1,8 +1,10 @@
 services:
-  media_album_av_common.litespeed_image_cache:
-    class: Drupal\media_album_av_common\EventSubscriber\LiteSpeedImageCacheSubscriber
+  media_album_av_common.litespeed_media_cache:
+    class: Drupal\media_album_av_common\EventSubscriber\LiteSpeedMediaCacheSubscriber
     arguments:
       - '@config.factory'
+      - '@session_configuration'
+      - '@request_stack'
     tags:
       - { name: event_subscriber }
 

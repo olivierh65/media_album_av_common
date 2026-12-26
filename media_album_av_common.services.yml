@@ -36,6 +36,8 @@ services:
     class: Drupal\media_album_av_common\Service\MediaOrderService
     arguments:
       - '@logger.factory'
+      - '@entity_type.manager'
+      - '@file_url_generator'
 
   media_album_av_common.album_storage_resolver:
     class: Drupal\media_album_av_common\Service\AlbumStorageResolver

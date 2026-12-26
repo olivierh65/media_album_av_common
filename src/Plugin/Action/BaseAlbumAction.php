@@ -1403,7 +1403,8 @@ abstract class BaseAlbumAction extends ConfigurableActionBase implements Contain
    * {@inheritdoc}
    */
   public function submitConfigurationForm(array &$form, FormStateInterface $form_state) {
-    parent::submitConfigurationForm($form, $form_state);
+    // Subclasses persist their own configuration values. The parent
+    // ConfigurableActionBase does not provide a concrete implementation.
   }
 
   /**

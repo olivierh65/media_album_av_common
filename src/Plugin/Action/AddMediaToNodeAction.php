@@ -2,8 +2,10 @@
 
 namespace Drupal\media_album_av_common\Plugin\Action;
 
+use Drupal\Core\Access\AccessResult;
 use Drupal\Core\Action\ConfigurableActionBase;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
+use Drupal\Core\Extension\ModuleHandlerInterface;
 use Drupal\Core\Form\FormStateInterface;
 use Drupal\Core\Plugin\ContainerFactoryPluginInterface;
 use Drupal\Core\Session\AccountInterface;
@@ -39,12 +41,20 @@ class AddMediaToNodeAction extends ConfigurableActionBase implements ContainerFa
   protected $albumMediaManager;
 
   /**
+   * The module handler.
+   *
+   * @var \Drupal\Core\Extension\ModuleHandlerInterface
+   */
+  protected $moduleHandler;
+
+  /**
    * Constructs an AddMediaToNodeAction object.
    */
-  public function __construct(array $configuration, $plugin_id, $plugin_definition, EntityTypeManagerInterface $entity_type_manager, AlbumMediaManager $album_media_manager) {
+  public function __construct(array $configuration, $plugin_id, $plugin_definition, EntityTypeManagerInterface $entity_type_manager, AlbumMediaManager $album_media_manager, ModuleHandlerInterface $module_handler) {
     parent::__construct($configuration, $plugin_id, $plugin_definition);
     $this->entityTypeManager = $entity_type_manager;
     $this->albumMediaManager = $album_media_manager;
+    $this->moduleHandler = $module_handler;
   }
 
   /**
@@ -57,6 +67,7 @@ class AddMediaToNodeAction extends ConfigurableActionBase implements ContainerFa
       $plugin_definition,
       $container->get('entity_type.manager'),
       $container->get('media_album_av_common.album_media_manager'),
+      $container->get('module_handler'),
     );
   }
 
@@ -484,7 +495,7 @@ class AddMediaToNodeAction extends ConfigurableActionBase implements ContainerFa
     }
 
     // Step 1: Move media to directory if specified.
-    if ($directory_tid && $this->moduleHandler()->moduleExists('media_directories')) {
+    if ($directory_tid && $this->moduleHandler->moduleExists('media_directories')) {
       $this->moveMediaToDirectory($media, $directory_tid);
     }
 
@@ -524,8 +535,9 @@ class AddMediaToNodeAction extends ConfigurableActionBase implements ContainerFa
    * Access control.
    */
   public function access($object, ?AccountInterface $account = NULL, $return_as_object = FALSE) {
-    $access = $account->hasPermission('administer media');
-    return $return_as_object ? $this->accessResult($access) : $access;
+    $account = $account ?? \Drupal::currentUser();
+    $access = AccessResult::allowedIfHasPermission($account, 'administer media');
+    return $return_as_object ? $access : $access->isAllowed();
   }
 
 }

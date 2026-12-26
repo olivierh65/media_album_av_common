@@ -76,6 +76,13 @@ class MediaViewRendererService {
   protected $loggerFactory;
 
   /**
+   * Options of the view/style being rendered.
+   *
+   * @var array
+   */
+  protected $options = [];
+
+  /**
    * Constructs a MediaViewRendererService object.
    */
   public function __construct(
@@ -147,8 +154,9 @@ class MediaViewRendererService {
       $style_plugin = $display_handler->getPlugin('style');
 
       // Start with the view's default grouping configuration.
+      $style_options = [];
       if ($style_plugin) {
-        $style_options = $style_plugin->options;
+        $style_options = $style_plugin->options ?? [];
         $grouping_config = $style_options['grouping'] ?? [];
         // Ensure it's an array and not a string.
         if (is_string($grouping_config)) {
@@ -158,6 +166,10 @@ class MediaViewRendererService {
       else {
         $grouping_config = [];
       }
+
+      // Keep the current view/style options available to helper methods.
+      $view_options = $this->getViewOptions($view);
+      $this->options = $view_options + (is_array($style_options) ? $style_options : []);
 
       // Override with provided grouping if not empty.
       if (!empty($grouping_override)) {
@@ -187,7 +199,7 @@ class MediaViewRendererService {
         '#theme' => 'media_light_table',
       // <-- IMPORTANT: L'objet View complet
         '#view' => $view,
-        '#options' => $this->getViewOptions($view),
+        '#options' => $view_options,
       ];
 
       // Extract grouping criteria for frontend (use the already retrieved $grouping_config)
@@ -235,6 +247,27 @@ class MediaViewRendererService {
     }
 
     return $build;
+  }
+
+  /**
+   * Get a view/style option for the current rendering context.
+   *
+   * @param string $name
+   *   The option name.
+   * @param mixed $default
+   *   The default value when the option is not set.
+   *
+   * @return mixed
+   *   The option value or the default.
+   */
+  protected function getSetting($name, $default = NULL) {
+    if (isset($this->options[$name])) {
+      return $this->options[$name];
+    }
+    if (isset($this->options['image'][$name])) {
+      return $this->options['image'][$name];
+    }
+    return $default;
   }
 
   /**

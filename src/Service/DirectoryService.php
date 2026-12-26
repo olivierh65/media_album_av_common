@@ -305,7 +305,7 @@ class DirectoryService {
       return [];
     }
 
-    return $this->buildDirectoryTreeFromLeaf($term);
+    return $this->buildDirectoryPathFromLeaf($term);
   }
 
   /**
@@ -642,10 +642,10 @@ class DirectoryService {
                   $file_system->prepareDirectory($directory, FileSystemInterface::CREATE_DIRECTORY | FileSystemInterface::MODIFY_PERMISSIONS);
 
                   // Handle potential filename conflicts.
-                  $new_uri = $file_system->getDestinationFilename($new_uri, FileSystemInterface::EXISTS_RENAME);
+                  $new_uri = $file_system->getDestinationFilename($new_uri, \Drupal\Component\Utility\DeprecationHelper::backwardsCompatibleCall(\Drupal::VERSION, '10.3.0', fn() => \Drupal\Core\File\FileExists::Rename, fn() => FileSystemInterface::EXISTS_RENAME));
 
                   // Move the physical file on disk.
-                  $result = $file_system->move($old_uri, $new_uri, FileSystemInterface::EXISTS_RENAME);
+                  $result = $file_system->move($old_uri, $new_uri, \Drupal\Component\Utility\DeprecationHelper::backwardsCompatibleCall(\Drupal::VERSION, '10.3.0', fn() => \Drupal\Core\File\FileExists::Rename, fn() => FileSystemInterface::EXISTS_RENAME));
 
                   if ($result) {
                     // Update the file entity URI (SANS créer un nouveau fichier).
@@ -839,6 +839,8 @@ class DirectoryService {
         return $field_config->getSetting('uri_scheme') ?? 'public';
       }
     }
+
+    return NULL;
   }
 
   /**

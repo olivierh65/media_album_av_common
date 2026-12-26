@@ -7,6 +7,7 @@
 
 use Drupal\Core\Access\AccessResult;
 use Drupal\Core\Entity\EntityInterface;
+use Drupal\Core\Hook\Attribute\LegacyModuleImplementsAlter;
 use Drupal\Core\Session\AccountInterface;
 use Drupal\file\FileInterface;
 use Drupal\media\MediaInterface;
@@ -23,6 +24,7 @@ use Drupal\views\ViewExecutable;
  * bookkeeping field. Without this, both contrib hooks download the whole
  * remote video from S3 (through the albumav:// stream wrapper) on every save.
  */
+#[LegacyModuleImplementsAlter]
 function media_album_av_common_module_implements_alter(array &$implementations, string $hook): void {
   $replace = [
     'media_presave' => 'media_thumbnails',
